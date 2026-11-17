@@ -4,14 +4,17 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -23,57 +26,102 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavType
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.navArgument
 import com.example.as_sz.ui.theme.AS_SZTheme
 
 class MainActivity : ComponentActivity() {
+
+    private val profileViewModel: ProfileViewModel by viewModels {
+        ProfileViewModel.factory(
+            ProfileRepository(applicationContext)
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
         setContent {
             AS_SZTheme {
-                BottomNavigation(
-                    modifier = Modifier
-                )
+                val state by profileViewModel.uiState.collectAsStateWithLifecycle()
+                val profile = state.profile
+
+                when {
+                    state.isLoading -> {
+                        Scaffold { padding ->
+                            CircularProgressIndicator(
+                                modifier = Modifier.padding(padding).padding(24.dp)
+                            )
+                        }
+                    }
+
+                    profile == null -> {
+                        Scaffold { padding ->
+                            Text(
+                                text = state.error ?: "Profil nie je dostupný.",
+                                modifier = Modifier.padding(padding).padding(16.dp)
+                            )
+                        }
+                    }
+
+                    profile.name.isBlank() -> {
+                        Scaffold { padding ->
+                            ProfileScreen(
+                                profile = profile,
+                                isSaving = state.isSaving,
+                                error = state.error,
+                                onSave = profileViewModel::saveProfile,
+                                modifier = Modifier.padding(padding)
+                            )
+                        }
+                    }
+
+                    else -> {
+                        BottomNavigation(
+                            state = state,
+                            profile = profile,
+                            onSaveProfile = profileViewModel::saveProfile
+                        )
+                    }
+                }
             }
         }
     }
 }
 
-object Destns{
+object Destns {
     const val PROFIL = "profil"
-    const val HOME = "home/{userId}"
+    const val HOME = "home"
     const val QUIZ = "quiz"
-
-    fun detailRoute(userId: String) = "home/$userId"
 }
 
 @Composable
-fun BottomNavigation (modifier: Modifier = Modifier) {
-    // 1. Vytvorenie a držanie stavu NavController -a
-    val navController = rememberNavController ()
+fun BottomNavigation(
+    state: ProfileUiState,
+    profile: UserProfile,
+    onSaveProfile: (String, Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val navController = rememberNavController()
     val entry by navController.currentBackStackEntryAsState()
     val currentRoute = entry?.destination?.route
-    var menoProfilu by rememberSaveable { mutableStateOf("") }
-    var vek by rememberSaveable { mutableIntStateOf(0) }
+
     val tabs = listOf(
-        Triple("profil", "Profil", Icons.Default.AccountCircle),
-        Triple("home/{userId}", "Home", Icons.Default.Home),
-        Triple("quiz", "Quiz", Icons.Default.Create)
+        Triple(Destns.HOME, "Domov", Icons.Default.Home),
+        Triple(Destns.QUIZ, "Kvíz", Icons.Default.Create),
+        Triple(Destns.PROFIL, "Profil", Icons.Default.AccountCircle)
     )
 
     Scaffold(
+        modifier = modifier,
         bottomBar = {
             NavigationBar {
                 tabs.forEach { (route, label, tabIcon) ->
@@ -89,7 +137,10 @@ fun BottomNavigation (modifier: Modifier = Modifier) {
                             }
                         },
                         icon = {
-                            Icon(imageVector = tabIcon, contentDescription = null)
+                            Icon(
+                                imageVector = tabIcon,
+                                contentDescription = null
+                            )
                         },
                         label = { Text(label) }
                     )
@@ -97,53 +148,32 @@ fun BottomNavigation (modifier: Modifier = Modifier) {
             }
         }
     ) { innerPadding ->
-
         NavHost(
             navController = navController,
-            startDestination = Destns.PROFIL,
+            startDestination = Destns.HOME,
             modifier = Modifier.padding(innerPadding)
         ) {
-            // 3. Registrácia obrazoviek v navigačnom grafe
-            composable(route = Destns.PROFIL) {
-                ProfileScreen(
-                    onProfileCreated = { zadaneMeno, zadanyVek ->
-                        menoProfilu = zadaneMeno
-                        vek = zadanyVek
-                        if (!AgeControl(vek)) {
-                            navController.navigate(Destns.detailRoute(zadaneMeno)) {
-                                launchSingleTop = true
-                                popUpTo(Destns.PROFIL) {
-                                    saveState = true
-                                }
-                                restoreState = true
-                            }
-                        } else {
-                            navController.navigate(Destns.QUIZ)
-                        }
-
-                    }
-                )
-            }
-            composable(
-                route = Destns.HOME,
-                arguments = listOf(navArgument("userId") {
-                    type = NavType.StringType
-                    defaultValue = ""
-                })
-            ) { backStackEntry ->
-                val args = backStackEntry.arguments
+            composable(Destns.HOME) {
                 HomeScreen(
-                    name = args?.getString("userId") ?: "",
+                    profile = profile,
                     onStartQuiz = {
-                        navController.navigate(Destns.QUIZ)
-                    },
-                    onNavigateBack = {
-                        navController.popBackStack()
+                        navController.navigate(Destns.QUIZ) {
+                            launchSingleTop = true
+                        }
                     }
                 )
-
             }
-            composable(route = Destns.QUIZ) {
+
+            composable(Destns.PROFIL) {
+                ProfileScreen(
+                    profile = profile,
+                    isSaving = state.isSaving,
+                    error = state.error,
+                    onSave = onSaveProfile
+                )
+            }
+
+            composable(Destns.QUIZ) {
                 QuizScreen(
                     onNavigateBack = {
                         navController.popBackStack()
@@ -154,67 +184,97 @@ fun BottomNavigation (modifier: Modifier = Modifier) {
     }
 }
 
-
-fun AgeControl (age: Int): Boolean {
-    if (age < 18) {
-        return true
-    }
-    else {return false}
-}
-
 @Composable
-fun ProfileScreen(onProfileCreated: (String, Int) -> Unit,
-                 modifier: Modifier = Modifier) {
-    var name by rememberSaveable { mutableStateOf("") }
-    var age by rememberSaveable { mutableStateOf(0) }
-    Column(modifier = modifier.padding(16.dp)) {
+fun ProfileScreen(
+    profile: UserProfile,
+    isSaving: Boolean,
+    error: String?,
+    onSave: (String, Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var name by rememberSaveable(profile.name) {
+        mutableStateOf(profile.name)
+    }
+    var avatarId by rememberSaveable(profile.avatarId) {
+        mutableIntStateOf(profile.avatarId)
+    }
+
+    val avatars = listOf("🙂", "😎", "🤓")
+
+    Column(
+        modifier = modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Text(
-            text = "Vytvorenie profilu",
+            text = if (profile.name.isBlank()) "Vytvorenie profilu" else "Úprava profilu",
             style = MaterialTheme.typography.headlineMedium
         )
+
         TextField(
             value = name,
             onValueChange = { name = it },
-            label = { Text("Zadajte svoje meno") },
+            label = { Text("Tvoje meno") },
+            singleLine = true,
+            enabled = !isSaving
         )
-        TextField(
-            value = if (age == 0) "" else age.toString(),
-            onValueChange = { text ->
-                val cislo = text.toIntOrNull()
-                if (text.isEmpty() || cislo != null) {
-                    age = cislo?:0
+
+        Text("Vybraný avatar: ${avatars[avatarId.coerceIn(0, 2)]}")
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            avatars.forEachIndexed { index, avatar ->
+                Button(
+                    onClick = { avatarId = index },
+                    enabled = !isSaving
+                ) {
+                    Text(
+                        text = if (avatarId == index) "$avatar ✓" else avatar
+                    )
                 }
-            },
-            label = { Text("Zadajte svoj vek") }
-        )
-        Button( onClick = {onProfileCreated(name, age)}, enabled = name.isNotBlank() && age > 0){
-            Text(text = "Vytvoriť profil")
+            }
+        }
+
+        error?.let { message ->
+            Text(
+                text = message,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+
+        Button(
+            onClick = { onSave(name, avatarId) },
+            enabled = name.isNotBlank() && !isSaving
+        ) {
+            Text(
+                text = if (isSaving) "Ukladám…" else "Uložiť profil"
+            )
         }
     }
-
 }
 
 @Composable
 fun HomeScreen(
-    name: String,
+    profile: UserProfile,
     onStartQuiz: () -> Unit,
-    modifier: Modifier = Modifier,
-    onNavigateBack: () -> Unit
+    modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier.padding(16.dp)) {
+    val avatars = listOf("🙂", "😎", "🤓")
+
+    Column(
+        modifier = modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Text(
             text = "Kvíz",
             style = MaterialTheme.typography.headlineMedium
         )
+
         Text(
-            text = "Ahoj, $name!",
+            text = "${avatars[profile.avatarId.coerceIn(0, 2)]} Ahoj, ${profile.name}!",
             style = MaterialTheme.typography.bodyLarge
         )
+
         Button(onClick = onStartQuiz) {
-            Text(text = "Spustit kviz")
-        }
-        Button(onClick = onNavigateBack) {
-            Text(text = "Spat")
+            Text("Spustiť kvíz")
         }
     }
 }
@@ -224,14 +284,17 @@ fun QuizScreen(
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier.padding(16.dp)) {
+    Column(
+        modifier = modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Text(
-            text = "Tu bude kviz",
+            text = "Tu bude kvíz",
             style = MaterialTheme.typography.headlineMedium
         )
+
         Button(onClick = onNavigateBack) {
-            Text(text = "Spat")
+            Text("Späť")
         }
     }
 }
-
