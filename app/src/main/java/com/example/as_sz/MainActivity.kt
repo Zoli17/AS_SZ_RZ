@@ -36,12 +36,27 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.as_sz.ui.theme.AS_SZTheme
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.FilterChip
+
 
 class MainActivity : ComponentActivity() {
 
     private val profileViewModel: ProfileViewModel by viewModels {
         ProfileViewModel.factory(
             ProfileRepository(applicationContext)
+        )
+    }
+    private val quizViewModel: QuizViewModel by viewModels {
+        QuizViewModel.factory(
+            QuizRepository(TriviaNetwork.api)
         )
     }
 
@@ -88,7 +103,8 @@ class MainActivity : ComponentActivity() {
                         BottomNavigation(
                             state = state,
                             profile = profile,
-                            onSaveProfile = profileViewModel::saveProfile
+                            onSaveProfile = profileViewModel::saveProfile,
+                            quizViewModel = quizViewModel
                         )
                     }
                 }
@@ -108,6 +124,7 @@ fun BottomNavigation(
     state: ProfileUiState,
     profile: UserProfile,
     onSaveProfile: (String, Int) -> Unit,
+    quizViewModel: QuizViewModel,
     modifier: Modifier = Modifier
 ) {
     val navController = rememberNavController()
@@ -175,6 +192,7 @@ fun BottomNavigation(
 
             composable(Destns.QUIZ) {
                 QuizScreen(
+                    viewModel = quizViewModel,
                     onNavigateBack = {
                         navController.popBackStack()
                     }
@@ -280,18 +298,150 @@ fun HomeScreen(
 }
 
 @Composable
+fun ChoiceRow(
+    title: String,
+    options: List<Pair<String, String>>,
+    selectedValue: String,
+    onSelect: (String) -> Unit
+) {
+    Column {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium
+        )
+
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            options.forEach { (value, label) ->
+                FilterChip(
+                    selected = selectedValue == value,
+                    onClick = { onSelect(value) },
+                    label = { Text(label) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun QuizScreen(
+    viewModel: QuizViewModel,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var selectedCategoryId by rememberSaveable {
+        mutableStateOf<Int?>(null)
+    }
+    var difficulty by rememberSaveable { mutableStateOf("") }
+    var questionType by rememberSaveable { mutableStateOf("multiple") }
+    var gameMode by rememberSaveable { mutableStateOf("classic") }
+
     Column(
-        modifier = modifier.padding(16.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "Tu bude kvíz",
+            text = "Kategórie kvízu",
             style = MaterialTheme.typography.headlineMedium
         )
+
+        ChoiceRow(
+            title = "Náročnosť",
+            options = listOf(
+                "" to "Ľubovoľná",
+                "easy" to "Ľahká",
+                "medium" to "Stredná",
+                "hard" to "Ťažká"
+            ),
+            selectedValue = difficulty,
+            onSelect = { difficulty = it }
+        )
+
+        ChoiceRow(
+            title = "Typ otázok",
+            options = listOf(
+                "multiple" to "Štyri možnosti",
+                "boolean" to "Pravda / nepravda"
+            ),
+            selectedValue = questionType,
+            onSelect = { questionType = it }
+        )
+
+        ChoiceRow(
+            title = "Herný režim",
+            options = listOf(
+                "classic" to "Klasický",
+                "marathon" to "Maratón"
+            ),
+            selectedValue = gameMode,
+            onSelect = { gameMode = it }
+        )
+
+        val error = state.error
+
+        when {
+            state.isLoading -> {
+                CircularProgressIndicator()
+            }
+
+            error != null -> {
+                Text(
+                    text = error,
+                    color = MaterialTheme.colorScheme.error
+                )
+
+                Button(onClick = viewModel::loadCategories) {
+                    Text("Skúsiť znova")
+                }
+            }
+
+            else -> {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item {
+                        Row(
+                            modifier = Modifier.clickable {
+                                selectedCategoryId = null
+                            },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selectedCategoryId == null,
+                                onClick = { selectedCategoryId = null }
+                            )
+                            Text("Ľubovoľná kategória")
+                        }
+                    }
+
+                    items(
+                        items = state.categories,
+                        key = { category -> category.id }
+                    ) { category ->
+                        Row(
+                            modifier = Modifier.clickable {
+                                selectedCategoryId = category.id
+                            },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selectedCategoryId == category.id,
+                                onClick = {
+                                    selectedCategoryId = category.id
+                                }
+                            )
+                            Text(text = category.name)
+                        }
+                    }
+                }
+            }
+        }
 
         Button(onClick = onNavigateBack) {
             Text("Späť")
