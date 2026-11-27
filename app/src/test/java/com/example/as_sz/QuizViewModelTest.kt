@@ -1,0 +1,222 @@
+package com.example.as_sz
+
+import com.google.gson.JsonParseException
+import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import retrofit2.HttpException
+import retrofit2.Response
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class QuizViewModelTest {
+    private val config = QuizConfig(9, "hard", "boolean", "marathon")
+    private val categories = listOf(TriviaCategory(9, "General Knowledge"))
+    private val question = QuizQuestion(
+        category = "General Knowledge",
+        difficulty = "hard",
+        type = "boolean",
+        text = "Is the Earth a planet?",
+        options = listOf("False", "True"),
+        correctOptionIndex = 1
+    )
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(StandardTestDispatcher())
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun startQuizForwardsFiltersAndKeepsCategories() = runTest {
+        val source = FakeQuizDataSource { listOf(question) }
+        val model = QuizViewModel(source)
+        runCurrent()
+
+        model.startQuiz(config)
+
+        assertTrue(model.uiState.value.isLoadingQuestions)
+        assertEquals(config, model.uiState.value.config)
+        runCurrent()
+
+        assertEquals(listOf(config), source.requests)
+        assertEquals(listOf(question), model.uiState.value.questions)
+        assertEquals(categories, model.uiState.value.categories)
+        assertFalse(model.uiState.value.isLoadingQuestions)
+        assertNull(model.uiState.value.questionsError)
+    }
+
+    @Test
+    fun repeatedStartWhileLoadingMakesOnlyOneRequest() = runTest {
+        val result = CompletableDeferred<List<QuizQuestion>>()
+        val source = FakeQuizDataSource { result.await() }
+        val model = QuizViewModel(source)
+        runCurrent()
+
+        model.startQuiz(config)
+        runCurrent()
+        model.startQuiz(config.copy(difficulty = "easy"))
+        runCurrent()
+
+        assertEquals(listOf(config), source.requests)
+        result.complete(listOf(question))
+        runCurrent()
+        assertEquals(config, model.uiState.value.config)
+    }
+
+    @Test
+    fun offlineErrorStopsLoadingAndKeepsConfigForRetry() = runTest {
+        val model = QuizViewModel(FakeQuizDataSource { throw IOException("offline") })
+        runCurrent()
+
+        model.startQuiz(config)
+        runCurrent()
+
+        assertFalse(model.uiState.value.isLoadingQuestions)
+        assertEquals(config, model.uiState.value.config)
+        assertTrue(model.uiState.value.questions.isEmpty())
+        assertEquals(
+            "Otázky sa nepodarilo načítať. Skontroluj internet.",
+            model.uiState.value.questionsError
+        )
+    }
+
+    @Test
+    fun apiErrorShowsTheRepositoryMessage() = runTest {
+        val model = QuizViewModel(FakeQuizDataSource {
+            throw QuizApiException("Pre túto kombináciu nie je dosť otázok.")
+        })
+        runCurrent()
+
+        model.startQuiz(config)
+        runCurrent()
+
+        assertFalse(model.uiState.value.isLoadingQuestions)
+        assertEquals(
+            "Pre túto kombináciu nie je dosť otázok.",
+            model.uiState.value.questionsError
+        )
+    }
+
+    @Test
+    fun httpErrorShowsStatusCode() = runTest {
+        val model = QuizViewModel(FakeQuizDataSource {
+            throw HttpException(Response.error<Any>(503, "Unavailable".toResponseBody()))
+        })
+        runCurrent()
+
+        model.startQuiz(config)
+        runCurrent()
+
+        assertFalse(model.uiState.value.isLoadingQuestions)
+        assertEquals("Server vrátil chybu 503.", model.uiState.value.questionsError)
+    }
+
+    @Test
+    fun invalidJsonShowsReadableError() = runTest {
+        val model = QuizViewModel(FakeQuizDataSource {
+            throw JsonParseException("invalid JSON")
+        })
+        runCurrent()
+
+        model.startQuiz(config)
+        runCurrent()
+
+        assertFalse(model.uiState.value.isLoadingQuestions)
+        assertEquals(
+            "Odpoveď s otázkami sa nepodarilo spracovať.",
+            model.uiState.value.questionsError
+        )
+    }
+
+    @Test
+    fun retryUsesTheOriginalConfigAndClearsError() = runTest {
+        var fail = true
+        val source = FakeQuizDataSource {
+            if (fail) throw IOException("offline")
+            listOf(question)
+        }
+        val model = QuizViewModel(source)
+        runCurrent()
+        model.startQuiz(config)
+        runCurrent()
+
+        fail = false
+        model.retryQuestions()
+        assertTrue(model.uiState.value.isLoadingQuestions)
+        assertNull(model.uiState.value.questionsError)
+        runCurrent()
+
+        assertEquals(listOf(config, config), source.requests)
+        assertEquals(listOf(question), model.uiState.value.questions)
+        assertFalse(model.uiState.value.isLoadingQuestions)
+    }
+
+    @Test
+    fun returningToLobbyPreventsLateResponseFromReplacingNewQuiz() = runTest {
+        val oldResult = CompletableDeferred<List<QuizQuestion>>()
+        var firstRequest = true
+        val newerQuestion = question.copy(text = "A new question")
+        val source = FakeQuizDataSource {
+            if (firstRequest) {
+                firstRequest = false
+                withContext(NonCancellable) { oldResult.await() }
+            } else {
+                listOf(newerQuestion)
+            }
+        }
+        val model = QuizViewModel(source)
+        runCurrent()
+        model.startQuiz(config)
+        runCurrent()
+
+        model.returnToLobby()
+        assertNull(model.uiState.value.config)
+        assertTrue(model.uiState.value.questions.isEmpty())
+        assertFalse(model.uiState.value.isLoadingQuestions)
+        assertNull(model.uiState.value.questionsError)
+        assertEquals(categories, model.uiState.value.categories)
+
+        val newConfig = config.copy(difficulty = "easy")
+        model.startQuiz(newConfig)
+        runCurrent()
+        oldResult.complete(listOf(question))
+        runCurrent()
+
+        assertEquals(newConfig, model.uiState.value.config)
+        assertEquals(listOf(newerQuestion), model.uiState.value.questions)
+        assertNull(model.uiState.value.questionsError)
+    }
+
+    private inner class FakeQuizDataSource(
+        val loadQuestions: suspend (QuizConfig) -> List<QuizQuestion>
+    ) : QuizDataSource {
+        val requests = mutableListOf<QuizConfig>()
+
+        override suspend fun getCategories(): List<TriviaCategory> = categories
+
+        override suspend fun getQuestions(config: QuizConfig): List<QuizQuestion> {
+            requests += config
+            return loadQuestions(config)
+        }
+    }
+}

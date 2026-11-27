@@ -4,8 +4,8 @@ import androidx.core.text.HtmlCompat
 
 class QuizRepository(
     private val api: TriviaApi
-) {
-    suspend fun getCategories(): List<TriviaCategory> {
+) : QuizDataSource {
+    override suspend fun getCategories(): List<TriviaCategory> {
         val response = api.getCategories()
 
         return response.categories.map { category ->
@@ -18,7 +18,7 @@ class QuizRepository(
         }
     }
 
-    suspend fun getQuestions(config: QuizConfig): List<QuizQuestion> {
+    override suspend fun getQuestions(config: QuizConfig): List<QuizQuestion> {
         val amount = if (config.gameMode == "marathon") 50 else 10
 
         val response = api.getQuestions(

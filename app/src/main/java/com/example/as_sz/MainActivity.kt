@@ -2,6 +2,7 @@ package com.example.as_sz
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -127,8 +128,11 @@ fun BottomNavigation(
     quizViewModel: QuizViewModel,
     modifier: Modifier = Modifier
 ) {
+    //riadi prechadzanie medzi obrazovkami
     val navController = rememberNavController()
+    //aktualna polozka navigacneho zasobnika
     val entry by navController.currentBackStackEntryAsState()
+    //nazov prave otvorenej strany
     val currentRoute = entry?.destination?.route
 
     val tabs = listOf(
@@ -146,11 +150,12 @@ fun BottomNavigation(
                         selected = currentRoute == route,
                         onClick = {
                             navController.navigate(route) {
+                                //odstranenie poloziek nad zaciatocnou destinaciou, tu ponecha domov
                                 popUpTo(navController.graph.startDestinationId) {
-                                    saveState = true
+                                    saveState = true //zachova stav odstranenych destinacii
                                 }
-                                launchSingleTop = true
-                                restoreState = true
+                                launchSingleTop = true //zabrani pirdaniu dalsej kopie destinacie, ak uz je na vrchu zasobnika
+                                restoreState = true //umozni obnovit jej predtmy ulozeny navigacny stav
                             }
                         },
                         icon = {
@@ -250,7 +255,7 @@ fun ProfileScreen(
                 }
             }
         }
-
+        // ak hodnota nie je null vykonaj tento blok
         error?.let { message ->
             Text(
                 text = message,
@@ -287,7 +292,7 @@ fun HomeScreen(
         )
 
         Text(
-            text = "${avatars[profile.avatarId.coerceIn(0, 2)]} Ahoj, ${profile.name}!",
+            text = "${avatars[profile.avatarId.coerceIn(0, 2)]} Ahoj, ${profile.name}!", //coerceIn(0, 2) ho obmedzí na platný rozsah indexov zoznamu
             style = MaterialTheme.typography.bodyLarge
         )
 
@@ -339,6 +344,17 @@ fun QuizScreen(
     var questionType by rememberSaveable { mutableStateOf("multiple") }
     var gameMode by rememberSaveable { mutableStateOf("classic") }
 
+    if (state.config != null) {
+        BackHandler(onBack = viewModel::returnToLobby)
+        QuizQuestionScreen(
+            state = state,
+            onRetry = viewModel::retryQuestions,
+            onReturnToLobby = viewModel::returnToLobby,
+            modifier = modifier
+        )
+        return
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -358,7 +374,7 @@ fun QuizScreen(
                 "medium" to "Stredná",
                 "hard" to "Ťažká"
             ),
-            selectedValue = difficulty,
+            selectedValue = difficulty,   //povie komponentu ktory moznost je aktualne vybrana
             onSelect = { difficulty = it }
         )
 
@@ -441,6 +457,22 @@ fun QuizScreen(
                     }
                 }
             }
+        }
+
+        Button(
+            onClick = {
+                viewModel.startQuiz(
+                    QuizConfig(
+                        categoryId = selectedCategoryId,
+                        difficulty = difficulty,
+                        questionType = questionType,
+                        gameMode = gameMode
+                    )
+                )
+            },
+            enabled = !state.isLoading
+        ) {
+            Text("Začať kvíz")
         }
 
         Button(onClick = onNavigateBack) {

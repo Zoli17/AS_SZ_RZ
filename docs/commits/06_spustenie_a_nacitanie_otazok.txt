@@ -1,0 +1,304 @@
+AS_SZ - Krok 06: spustenie kvízu a načítanie otázok
+Sprievodca schváleným krokom po spoločnom vysvetlení
+Stav dokumentu: 4. 12. 2026
+Schválenie po vysvetlení: 6. 12. 2026
+Základ: 42d0349 - Add quiz lobby and Open Trivia DB integration
+Navrhovaný názov: Start quiz with selected settings and load questions
+
+1. ČO TENTO KROK PRIDÁVA
+
+Po výbere nastavení pribudne tlačidlo „Začať kvíz“. Kliknutie vytvorí
+QuizConfig, odovzdá ho ViewModelu a spustí existujúcu otázkovú cestu cez
+Repository a Open Trivia DB. Počas čakania sa zobrazí načítavanie; pri
+chybe správa s možnosťou opakovania; pri úspechu prvá otázka s možnosťami.
+
+Tento krok ešte nevyhodnocuje kliknutie na odpoveď, nepočíta skóre,
+neprechádza ďalšími otázkami a nemá časovač. Možnosti sa zobrazujú ako
+textové karty. Výber odpovede a skóre patria do nasledujúceho kroku.
+Výber maratónu už vyžiada 50 otázok podľa existujúceho Repository,
+ale pravidlá maratónu a dočítavanie ďalších dávok ešte nie sú hotové.
+
+2. KTORÉ SÚBORY SA MENIA
+
+- MainActivity.kt: tlačidlo štartu, vytvorenie QuizConfig, prepnutie obsahu
+  a spracovanie systémového návratu z otázky do nastavení.
+- QuizViewModel.kt: startQuiz, retryQuestions, returnToLobby,
+  showQuestionsError a uchovanie zrušiteľnej úlohy questionsJob.
+- QuizDataSource.kt: nové rozhranie pre dáta, ktoré potrebuje ViewModel.
+- QuizRepository.kt: implementácia tohto rozhrania; pôvodné spracovanie
+  API, HTML a odpovedí zostáva zachované.
+- QuizQuestionScreen.kt: nová Compose obrazovka s načítavaním, chybou,
+  prvou otázkou, možnosťami a návratom do nastavení.
+- QuizViewModelTest.kt: osem testov riadenia načítania a jeho zlyhaní.
+- QuizQuestionScreenTest.kt: testy zobrazenia a prepojenia na emulátore.
+- app/build.gradle.kts: testovacia závislosť kotlinx-coroutines-test:1.9.0.
+- Tento dokument: sprievodca pripraveným krokom.
+
+Tvoje existujúce vysvetľujúce komentáre zostávajú zachované. Samostatné
+komentárové úpravy v QuizModels.kt, TriviaApi.kt a TriviaNetwork.kt nie sú
+potrebné na fungovanie nového kroku; pred commitom sa rozsah zahrnutých
+súborov ešte overí. Denník otázok v docs/studium je samostatná pomôcka.
+
+3. CELÝ TOK OD KLIKNUTIA PO ZOBRAZENIE
+
+QuizScreen: používateľ vyberie kategóriu, náročnosť, typ a režim.
+    |
+    v
+Kliknutie na „Začať kvíz“ vytvorí QuizConfig z lokálnych premenných.
+    |
+    v
+viewModel.startQuiz(config) uloží konfiguráciu a zapne loading otázok.
+    |
+    v
+QuizScreen uvidí config != null a zobrazí QuizQuestionScreen.
+    |
+    v
+Korutina zavolá repository.getQuestions(config).
+    |
+    v
+Existujúce API získa JSON, Gson vytvorí DTO a Repository ich spracuje.
+    |
+    v
+ViewModel uloží List<QuizQuestion> do uiState a vypne loading.
+    |
+    v
+Obrazovka zobrazí prvú otázku a všetky jej možnosti.
+
+Obrazovka nezískava otázky priamo z API. Konfigurácia aj zoznam otázok
+prechádzajú cez ViewModel a Repository rovnako ako kategórie, ktoré sme
+už prešli.
+
+4. ZAČNIME TLAČIDLOM V LOBBY
+
+V QuizScreen teraz vytvárame:
+
+    viewModel.startQuiz(
+        QuizConfig(
+            categoryId = selectedCategoryId,
+            difficulty = difficulty,
+            questionType = questionType,
+            gameMode = gameMode
+        )
+    )
+
+Vľavo sú názvy parametrov QuizConfig. Vpravo sú aktuálne lokálne výbery
+obrazovky. Kliknutím vznikne jeden objekt so všetkými nastaveniami hry.
+Do ViewModelu odovzdáme tento konkrétny objekt, takže požiadavka používa
+nastavenia z okamihu štartu. Tlačidlo je vypnuté počas načítania kategórií.
+
+Príklad:
+    selectedCategoryId = 9
+    difficulty = ""
+    questionType = "multiple"
+    gameMode = "classic"
+
+Vznikne QuizConfig(9, "", "multiple", "classic"). Repository z neho odvodí
+desať otázok, kategóriu 9 a typ multiple; prázdnu náročnosť zmení na null.
+
+5. QUIZDATASOURCE A REPOSITORY
+
+Nové rozhranie obsahuje dve operácie:
+
+    interface QuizDataSource {
+        suspend fun getCategories(): List<TriviaCategory>
+        suspend fun getQuestions(config: QuizConfig): List<QuizQuestion>
+    }
+
+Podobne ako TriviaApi opisuje, čo má objekt vedieť, bez uvedenia celého
+postupu. Rozdiel je v úrovni dát: TriviaApi opisuje HTTP kontrakt a vracia
+serverové odpovede, kým QuizDataSource poskytuje už spracované kategórie
+a otázky, ktoré používa ViewModel.
+
+QuizRepository teraz deklaruje „: QuizDataSource“ a obe funkcie majú
+override. Tým sľubuje, že operácie rozhrania naozaj poskytuje. Factory
+ViewModelu aj jeho konštruktor prijímajú QuizDataSource. MainActivity im
+naďalej odovzdáva skutočné QuizRepository(TriviaNetwork.api).
+
+Prečo táto malá zmena: test vie odovzdať falošný zdroj bez internetu
+a bez Android HTML funkcií. Overíme tak stavovú logiku oddelene od API.
+V aplikácii naďalej pracuje reálne Repository, nie testovací zdroj.
+
+6. STARTQUIZ: NAJPRV PRIPRAVÍ STAV
+
+    if (_uiState.value.isLoadingQuestions) {
+        return
+    }
+
+Ochrana zabráni spusteniu druhej požiadavky počas prvej. Vychádza z tej
+istej myšlienky ako ochrana načítavania kategórií alebo ukladania profilu.
+
+Potom nový stav dostane:
+    config = config
+    questions = emptyList()
+    isLoadingQuestions = true
+    questionsError = null
+
+config vľavo je vlastnosť QuizUiState, config vpravo je parameter funkcie.
+Predošlé otázky sa vyprázdnia a predchádzajúca otázková chyba sa odstráni.
+Kategórie a ich samostatný loading/error zostanú zachované cez copy.
+
+V QuizScreen znamená config == null nastavenia a config != null obsah
+načítavania alebo otázky. Samotné nenulové config neznamená, že API už
+vrátilo otázky. Preto má obsah samostatné vetvy loading, error a success.
+
+7. STARTQUIZ: POTOM SPUSTÍ KORUTINU
+
+    questionsJob = viewModelScope.launch {
+        try {
+            val questions = repository.getQuestions(config)
+            currentCoroutineContext().ensureActive()
+            _uiState.update {
+                it.copy(
+                    questions = questions,
+                    isLoadingQuestions = false
+                )
+            }
+        }
+        // Nasledujú catch vetvy.
+    }
+
+questionsJob je typu Job?. Je to odkaz na spustenú úlohu, nie výsledný
+zoznam otázok. Otáznik znamená, že pred spustením úlohy môže byť null.
+Pri návrate do lobby nám tento odkaz umožní úlohu zrušiť.
+
+ensureActive overí, či korutina ešte nie je zrušená. Ak zrušená je,
+vyvolá CancellationException a nedovolí prepísať stav starou odpoveďou.
+Toto je dôležité pri návrate a rýchlom spustení ďalšieho kvízu. Zrušenie
+neprevádzame na používateľskú chybovú hlášku.
+
+Pri úspechu sa prijatý zoznam vloží do stavu. Obyčajný val questions sa
+neprepisuje; drží jeden prijatý zoznam. copy vytvorí nový QuizUiState,
+ktorý sa nastaví do MutableStateFlow.
+
+8. CHYBY A OPAKOVANIE
+
+Načítanie otázok má vlastné questionsError a isLoadingQuestions:
+
+- IOException: problém spojenia alebo timeout.
+- HttpException: neúspešný HTTP status.
+- JsonParseException: nespracovateľná JSON odpoveď.
+- QuizApiException: zrozumiteľná chyba z existujúceho Repository,
+  napríklad nedostatok otázok alebo príliš časté požiadavky.
+
+showQuestionsError najprv skontroluje, že úloha stále platí, a potom vypne
+loading a nastaví správu. config zostane uložené na opakovanie požiadavky.
+
+    fun retryQuestions() {
+        val config = _uiState.value.config ?: return
+        startQuiz(config)
+    }
+
+Elvis operátor „?: return“ tu znamená: ak konfigurácia chýba, skonči.
+Inak spusti rovnaké načítanie s rovnakými nastaveniami. Retry sa vykoná
+až po kliknutí, nejde o nekonečné automatické opakovanie. Pri API limite
+treba rešpektovať správu o čakaní pred ďalšou požiadavkou.
+
+9. NOVÁ OBRAZOVKA QUIZQUESTIONSCREEN
+
+QuizScreen pri nenulovej konfigurácii zavolá:
+
+    QuizQuestionScreen(
+        state = state,
+        onRetry = viewModel::retryQuestions,
+        onReturnToLobby = viewModel::returnToLobby,
+        modifier = modifier
+    )
+
+Obrazovka dostane stav a callbacky. Nepozná API ani Repository.
+Po tomto volaní QuizScreen vykoná return, takže sa lobby a otázka
+nezobrazujú súčasne. Lokálne voľby lobby sú deklarované pred touto
+vetvou, preto sa pri prepnutí obsahu zachovajú.
+
+    val question = state.questions.firstOrNull()
+
+firstOrNull získa prvú otázku alebo null pri prázdnom zozname. Vyhneme sa
+chybe pri prístupe na index 0 počas čakania. when vyberie loading,
+chybový stav, prvú otázku alebo obrannú správu o nedostupných otázkach.
+
+Možnosti zobrazuje itemsIndexed(question.options). Dostávame text
+a index, ktorý pre čitateľné číslovanie zvýšime o jedna. Správna odpoveď
+sa hráčovi neoznačuje. LazyColumn umožní prečítať dlhší text posúvaním
+a tlačidlo na návrat zostáva mimo zoznamu dostupné pod obsahom.
+
+10. NÁVRAT DO NASTAVENÍ
+
+    fun returnToLobby() {
+        questionsJob?.cancel()
+        questionsJob = null
+        _uiState.update {
+            it.copy(
+                config = null,
+                questions = emptyList(),
+                isLoadingQuestions = false,
+                questionsError = null
+            )
+        }
+    }
+
+„?.cancel()“ zruší úlohu, ak existuje. Konfigurácia a otázky sa vyčistia,
+ale kategórie sa zachovajú. QuizScreen pri config == null opäť zobrazí
+nastavenia, ktorých lokálne výbery zostali zachované.
+
+BackHandler(onBack = viewModel::returnToLobby) zabezpečí rovnakú akciu
+aj pri systémovom tlačidle alebo geste Späť počas zobrazenia otázok.
+Na nastaveniach ďalej platí pôvodná navigácia. Prepnutie spodnej záložky
+samo osebe tento návrat nevolá: ViewModel patrí aktivite a svoj stav drží.
+
+11. OVERENIE PRED COMMITOM
+
+Zostavenie debug aplikácie: ÚSPEŠNÉ.
+Príkaz: gradlew.bat :app:assembleDebug :app:testDebugUnitTest --offline --console=plain
+
+Nové lokálne testy: 8 úspešných, bez chýb a bez preskočení.
+Pokrývajú:
+1. Odovzdanie filtrov a zachovanie kategórií po načítaní.
+2. Ochranu pred opakovaným štartom počas čakania.
+3. Offline chybu a zachovanie konfigurácie na retry.
+4. Zobrazenie vlastnej chyby Repository.
+5. Zobrazenie HTTP statusu pri chybe.
+6. Spracovanie neplatnej JSON odpovede.
+7. Opakovanie s pôvodnou konfiguráciou a vymazanie starej chyby.
+8. Návrat do lobby a ochranu nového kvízu pred neskorou starou odpoveďou.
+
+Testy obrazovky na emulátore: 4 úspešné, bez zlyhaní.
+Zariadenie: Pixel_7 (AVD), Android API 37.
+Príkaz pre PowerShell (jeden riadok):
+gradlew.bat :app:connectedDebugAndroidTest '-Pandroid.testInstrumentationRunnerArguments.class=com.example.as_sz.QuizQuestionScreenTest' --no-configuration-cache --console=plain
+
+Overili dostupný návrat počas načítania, chybovú správu a retry,
+zobrazenie prvej otázky a všetkých jej možností bez druhej otázky,
+odovzdanie vybranej kategórie a ostatných nastavení pri štarte
+a návrat z otázky do lobby.
+Tieto testy používajú riadený zdroj údajov, aby nezáviseli od internetu.
+Nepredstavujú potvrdenie aktuálnej dostupnosti živého Open Trivia DB.
+
+12. ČO SI VYSKÚŠAŤ V APLIKÁCII
+
+- Otvor Kvíz a vyber kategóriu, náročnosť a typ.
+- Klikni na „Začať kvíz“. Po načítaní skontroluj otázku a možnosti.
+- Vráť sa cez „Späť na nastavenia“. Skontroluj zachované výbery.
+- Spusti ďalšie načítanie a počas čakania použi systémové Späť.
+- Vyvolaj nové načítanie bez spojenia; sleduj chybu a možnosť retry.
+- Pri príliš úzkej kombinácii filtrov môže API oznámiť nedostatok otázok.
+- Karty odpovedí zatiaľ slúžia len na zobrazenie prvej otázky.
+
+13. PORADIE NÁŠHO SPOLOČNÉHO VYSVETĽOVANIA
+
+1. Tlačidlo v MainActivity: odkiaľ berieme nastavenia a kde vznikne config.
+2. QuizDataSource: čo znamená kontrakt a čo poskytuje QuizRepository.
+3. startQuiz: ochrana, nový stav a korutina.
+4. Loading/error/otázka: prečo rozhodujeme podľa config a stavu otázok.
+5. firstOrNull a itemsIndexed na novej obrazovke.
+6. Retry: odkiaľ získame pôvodné nastavenia.
+7. Job, cancel a ensureActive: prečo stará požiadavka nemá prepísať novú.
+8. Testy: ako vieme rovnaké situácie zopakovať bez živého servera.
+
+Pri vysvetľovaní sa budeme zastavovať po malých blokoch. Skutočné tvoje
+otázky sa ďalej zapisujú do docs/studium/otazky_a_odpovede.txt s odpoveďou
+na jednu až dve vety; tento dokument je širší sprievodca zmenami.
+
+14. SCHVÁLENIE
+
+Používateľ po spoločnom vysvetlení schválil vytvorenie tohto commitu.
+Schválený dátum autora aj vytvorenia commitu: 27. 11. 2026 o 15:41 +01:00.
+Push nie je súčasťou tohto schválenia.
