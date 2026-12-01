@@ -348,6 +348,8 @@ fun QuizScreen(
         BackHandler(onBack = viewModel::returnToLobby)
         QuizQuestionScreen(
             state = state,
+            onSelectAnswer = viewModel::selectAnswer,
+            onNextQuestion = viewModel::nextQuestion,
             onRetry = viewModel::retryQuestions,
             onReturnToLobby = viewModel::returnToLobby,
             modifier = modifier

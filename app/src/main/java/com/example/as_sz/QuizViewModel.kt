@@ -22,7 +22,12 @@ data class QuizUiState(
     val questions: List<QuizQuestion> = emptyList(),
     val isLoadingQuestions: Boolean = false,
     val questionsError: String? = null,
-    val config: QuizConfig? = null
+    val config: QuizConfig? = null,
+    val currentQuestionIndex: Int = 0,
+    val selectedOptionIndex: Int? = null,
+    val correctAnswers: Int = 0,
+    val incorrectAnswers: Int = 0,
+    val isQuizFinished: Boolean = false
 )
 
 class QuizViewModel(
@@ -83,7 +88,12 @@ class QuizViewModel(
                 config = config,
                 questions = emptyList(),
                 isLoadingQuestions = true,
-                questionsError = null
+                questionsError = null,
+                currentQuestionIndex = 0,
+                selectedOptionIndex = null,
+                correctAnswers = 0,
+                incorrectAnswers = 0,
+                isQuizFinished = false
             )
         }
 
@@ -115,6 +125,46 @@ class QuizViewModel(
         startQuiz(config)
     }
 
+    fun selectAnswer(optionIndex: Int) {
+        _uiState.update { state ->
+            val question = state.questions.getOrNull(state.currentQuestionIndex)
+            if (state.config == null || state.isLoadingQuestions ||
+                state.questionsError != null || state.isQuizFinished ||
+                state.selectedOptionIndex != null || question == null ||
+                optionIndex !in question.options.indices
+            ) {
+                return@update state
+            }
+
+            val isCorrect = optionIndex == question.correctOptionIndex
+            state.copy(
+                selectedOptionIndex = optionIndex,
+                correctAnswers = state.correctAnswers + if (isCorrect) 1 else 0,
+                incorrectAnswers = state.incorrectAnswers + if (isCorrect) 0 else 1
+            )
+        }
+    }
+
+    fun nextQuestion() {
+        _uiState.update { state ->
+            if (state.config == null || state.isLoadingQuestions ||
+                state.questionsError != null || state.isQuizFinished ||
+                state.selectedOptionIndex == null || state.questions.isEmpty()
+            ) {
+                return@update state
+            }
+
+            if (state.currentQuestionIndex == state.questions.lastIndex) {
+                state.copy(isQuizFinished = true)
+            } else {
+                state.copy(
+                    currentQuestionIndex = state.currentQuestionIndex + 1,
+                    selectedOptionIndex = null
+                )
+            }
+        }
+    }
+
     fun returnToLobby() {
         questionsJob?.cancel()
         questionsJob = null
@@ -123,7 +173,12 @@ class QuizViewModel(
                 config = null,
                 questions = emptyList(),
                 isLoadingQuestions = false,
-                questionsError = null
+                questionsError = null,
+                currentQuestionIndex = 0,
+                selectedOptionIndex = null,
+                correctAnswers = 0,
+                incorrectAnswers = 0,
+                isQuizFinished = false
             )
         }
     }

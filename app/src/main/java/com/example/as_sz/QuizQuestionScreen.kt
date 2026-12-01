@@ -7,24 +7,39 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.example.as_sz.ui.theme.CorrectAnswerContainer
+import com.example.as_sz.ui.theme.IncorrectAnswerContainer
+import com.example.as_sz.ui.theme.OnCorrectAnswerContainer
+import com.example.as_sz.ui.theme.OnIncorrectAnswerContainer
 
 @Composable
 fun QuizQuestionScreen(
     state: QuizUiState,
+    onSelectAnswer: (Int) -> Unit,
+    onNextQuestion: () -> Unit,
     onRetry: () -> Unit,
     onReturnToLobby: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val question = state.questions.firstOrNull()
+    val question = state.questions.getOrNull(state.currentQuestionIndex)
     val error = state.questionsError
+    val hasAnswered = state.selectedOptionIndex != null
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(state.currentQuestionIndex, state.isQuizFinished) {
+        listState.scrollToItem(0)
+    }
 
     Column(
         modifier = modifier.fillMaxSize().padding(16.dp),
@@ -34,6 +49,7 @@ fun QuizQuestionScreen(
 
         LazyColumn(
             modifier = Modifier.weight(1f),
+            state = listState,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             when {
@@ -53,21 +69,66 @@ fun QuizQuestionScreen(
                     }
                 }
 
+                state.isQuizFinished -> {
+                    item {
+                        Text("Kvíz dokončený", style = MaterialTheme.typography.titleLarge)
+                        Text("Správne: ${state.correctAnswers}")
+                        Text("Nesprávne: ${state.incorrectAnswers}")
+                    }
+                }
+
                 question != null -> {
                     item {
                         Text(
-                            "Otázka 1 z ${state.questions.size}",
+                            "Otázka ${state.currentQuestionIndex + 1} z ${state.questions.size}",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(question.category)
+                        Text("Správne: ${state.correctAnswers}, nesprávne: ${state.incorrectAnswers}")
                         Text(question.text, style = MaterialTheme.typography.titleLarge)
                     }
 
                     itemsIndexed(question.options) { index, option ->
-                        OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                        val isCorrectOption = hasAnswered && index == question.correctOptionIndex
+                        val isSelectedOption = index == state.selectedOptionIndex
+                        val (containerColor, contentColor) = when {
+                            isCorrectOption -> CorrectAnswerContainer to OnCorrectAnswerContainer
+                            isSelectedOption -> IncorrectAnswerContainer to OnIncorrectAnswerContainer
+                            else -> MaterialTheme.colorScheme.surface to MaterialTheme.colorScheme.onSurface
+                        }
+
+                        OutlinedCard(
+                            onClick = { onSelectAnswer(index) },
+                            enabled = !hasAnswered,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.outlinedCardColors(
+                                containerColor = containerColor,
+                                contentColor = contentColor,
+                                disabledContainerColor = containerColor,
+                                disabledContentColor = contentColor
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("${index + 1}. $option")
+                                if (isCorrectOption) {
+                                    Text("Správna odpoveď")
+                                }
+                                if (isSelectedOption) {
+                                    Text("Tvoja odpoveď")
+                                }
+                            }
+                        }
+                    }
+
+                    if (hasAnswered) {
+                        item {
                             Text(
-                                text = "${index + 1}. $option",
-                                modifier = Modifier.padding(16.dp)
+                                text = if (state.selectedOptionIndex == question.correctOptionIndex)
+                                    "Správne!" else "Nesprávne.",
+                                style = MaterialTheme.typography.titleMedium
                             )
                         }
                     }
@@ -76,6 +137,17 @@ fun QuizQuestionScreen(
                 else -> {
                     item { Text("Žiadne otázky nie sú dostupné.") }
                 }
+            }
+        }
+
+        if (question != null && hasAnswered && !state.isQuizFinished &&
+            !state.isLoadingQuestions && error == null
+        ) {
+            Button(onClick = onNextQuestion) {
+                Text(
+                    if (state.currentQuestionIndex == state.questions.lastIndex)
+                        "Dokončiť kvíz" else "Ďalšia otázka"
+                )
             }
         }
 

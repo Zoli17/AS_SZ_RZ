@@ -1,6 +1,7 @@
 package com.example.as_sz
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -29,6 +30,8 @@ class QuizQuestionScreenTest {
             AS_SZTheme {
                 QuizQuestionScreen(
                     state = QuizUiState(isLoadingQuestions = true),
+                    onSelectAnswer = {},
+                    onNextQuestion = {},
                     onRetry = {},
                     onReturnToLobby = { returned = true }
                 )
@@ -47,6 +50,8 @@ class QuizQuestionScreenTest {
             AS_SZTheme {
                 QuizQuestionScreen(
                     state = QuizUiState(questionsError = "Skontroluj internet."),
+                    onSelectAnswer = {},
+                    onNextQuestion = {},
                     onRetry = { retries++ },
                     onReturnToLobby = {}
                 )
@@ -66,6 +71,8 @@ class QuizQuestionScreenTest {
                     state = QuizUiState(
                         questions = listOf(question, question.copy(text = "Second question"))
                     ),
+                    onSelectAnswer = {},
+                    onNextQuestion = {},
                     onRetry = {},
                     onReturnToLobby = {}
                 )
@@ -80,6 +87,61 @@ class QuizQuestionScreenTest {
         composeRule.onNodeWithText("4. 7").assertIsDisplayed()
         composeRule.onNodeWithText("Second question").assertDoesNotExist()
     }
+
+    @Test
+    fun answersProgressAndFinishWithCorrectScore() {
+        val secondQuestion = question.copy(text = "Which number is odd?", correctOptionIndex = 0)
+        val model = modelWithQuestions(listOf(question, secondQuestion))
+        composeRule.setContent {
+            AS_SZTheme { QuizScreen(viewModel = model, onNavigateBack = {}) }
+        }
+
+        composeRule.onNodeWithText("Začať kvíz").performClick()
+        composeRule.onNodeWithText("Ďalšia otázka").assertDoesNotExist()
+        composeRule.onNodeWithText("2. 4").performClick()
+        composeRule.onNodeWithText("2. 4").assertIsNotEnabled()
+        composeRule.onNodeWithText("Správna odpoveď").assertIsDisplayed()
+        composeRule.onNodeWithText("Správne: 1, nesprávne: 0").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Ďalšia otázka").performClick()
+        composeRule.onNodeWithText("Otázka 2 z 2").assertIsDisplayed()
+        composeRule.onNodeWithText(secondQuestion.text).assertIsDisplayed()
+        composeRule.onNodeWithText("Správna odpoveď").assertDoesNotExist()
+        composeRule.onNodeWithText("2. 4").performClick()
+        composeRule.onNodeWithText("Dokončiť kvíz").performClick()
+
+        composeRule.onNodeWithText("Kvíz dokončený").assertIsDisplayed()
+        composeRule.onNodeWithText("Správne: 1").assertIsDisplayed()
+        composeRule.onNodeWithText("Nesprávne: 1").assertIsDisplayed()
+        composeRule.onNodeWithText(secondQuestion.text).assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(true, model.uiState.value.isQuizFinished) }
+    }
+
+    @Test
+    fun wrongAnswerRevealsCorrectOptionAndLocksTheChoice() {
+        val model = modelWithQuestions(listOf(question))
+        composeRule.setContent {
+            AS_SZTheme { QuizScreen(viewModel = model, onNavigateBack = {}) }
+        }
+
+        composeRule.onNodeWithText("Začať kvíz").performClick()
+        composeRule.onNodeWithText("Správna odpoveď").assertDoesNotExist()
+        composeRule.onNodeWithText("1. 3").performClick()
+
+        composeRule.onNodeWithText("Tvoja odpoveď").assertIsDisplayed()
+        composeRule.onNodeWithText("Správna odpoveď").assertIsDisplayed()
+        composeRule.onNodeWithText("1. 3").assertIsNotEnabled()
+        composeRule.onNodeWithText("2. 4").assertIsNotEnabled()
+        composeRule.onNodeWithText("Správne: 0, nesprávne: 1").assertIsDisplayed()
+    }
+
+    private fun modelWithQuestions(questions: List<QuizQuestion>) = QuizViewModel(
+        object : QuizDataSource {
+            override suspend fun getCategories() = listOf(TriviaCategory(9, "General Knowledge"))
+
+            override suspend fun getQuestions(config: QuizConfig): List<QuizQuestion> = questions
+        }
+    )
 
     @Test
     fun lobbyStartsQuizWithCurrentSettingsAndCanReturn() {

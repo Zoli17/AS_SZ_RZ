@@ -207,6 +207,137 @@ class QuizViewModelTest {
         assertNull(model.uiState.value.questionsError)
     }
 
+    @Test
+    fun firstAnswerLocksQuestionAndCountsOnlyOnce() = runTest {
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question) })
+        runCurrent()
+        model.startQuiz(config.copy(gameMode = "classic"))
+        runCurrent()
+
+        model.selectAnswer(1)
+        model.selectAnswer(1)
+        model.selectAnswer(0)
+
+        assertEquals(1, model.uiState.value.selectedOptionIndex)
+        assertEquals(1, model.uiState.value.correctAnswers)
+        assertEquals(0, model.uiState.value.incorrectAnswers)
+        assertEquals(0, model.uiState.value.currentQuestionIndex)
+        assertFalse(model.uiState.value.isQuizFinished)
+    }
+
+    @Test
+    fun wrongAnswerCountsOnceAndWaitsForNext() = runTest {
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question, question) })
+        runCurrent()
+        model.startQuiz(config.copy(gameMode = "classic"))
+        runCurrent()
+
+        model.selectAnswer(0)
+
+        assertEquals(0, model.uiState.value.correctAnswers)
+        assertEquals(1, model.uiState.value.incorrectAnswers)
+        assertEquals(0, model.uiState.value.currentQuestionIndex)
+        assertEquals(0, model.uiState.value.selectedOptionIndex)
+    }
+
+    @Test
+    fun invalidOptionAndNextWithoutAnswerDoNothing() = runTest {
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question, question) })
+        runCurrent()
+        model.startQuiz(config.copy(gameMode = "classic"))
+        runCurrent()
+
+        model.selectAnswer(-1)
+        model.selectAnswer(2)
+        model.nextQuestion()
+
+        assertNull(model.uiState.value.selectedOptionIndex)
+        assertEquals(0, model.uiState.value.currentQuestionIndex)
+        assertEquals(0, model.uiState.value.correctAnswers)
+        assertEquals(0, model.uiState.value.incorrectAnswers)
+    }
+
+    @Test
+    fun nextQuestionClearsSelectionAndKeepsScore() = runTest {
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question, question) })
+        runCurrent()
+        model.startQuiz(config.copy(gameMode = "classic"))
+        runCurrent()
+        model.selectAnswer(1)
+
+        model.nextQuestion()
+        model.nextQuestion()
+
+        assertEquals(1, model.uiState.value.currentQuestionIndex)
+        assertNull(model.uiState.value.selectedOptionIndex)
+        assertEquals(1, model.uiState.value.correctAnswers)
+        assertFalse(model.uiState.value.isQuizFinished)
+    }
+
+    @Test
+    fun lastAnsweredQuestionFinishesWithoutMovingOutsideList() = runTest {
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question) })
+        runCurrent()
+        model.startQuiz(config.copy(gameMode = "classic"))
+        runCurrent()
+        model.selectAnswer(1)
+
+        model.nextQuestion()
+        model.nextQuestion()
+        model.selectAnswer(0)
+
+        assertTrue(model.uiState.value.isQuizFinished)
+        assertEquals(0, model.uiState.value.currentQuestionIndex)
+        assertEquals(1, model.uiState.value.correctAnswers)
+        assertEquals(0, model.uiState.value.incorrectAnswers)
+    }
+
+    @Test
+    fun returningAndStartingAgainClearsTheWholeGameProgress() = runTest {
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question) })
+        runCurrent()
+        model.startQuiz(config.copy(gameMode = "classic"))
+        runCurrent()
+        model.selectAnswer(0)
+        model.nextQuestion()
+
+        model.returnToLobby()
+
+        assertNull(model.uiState.value.config)
+        assertNull(model.uiState.value.selectedOptionIndex)
+        assertEquals(0, model.uiState.value.correctAnswers)
+        assertEquals(0, model.uiState.value.incorrectAnswers)
+        assertEquals(0, model.uiState.value.currentQuestionIndex)
+        assertFalse(model.uiState.value.isQuizFinished)
+
+        model.startQuiz(config.copy(gameMode = "classic"))
+        runCurrent()
+        assertNull(model.uiState.value.selectedOptionIndex)
+        assertEquals(0, model.uiState.value.correctAnswers)
+        assertEquals(0, model.uiState.value.incorrectAnswers)
+        assertFalse(model.uiState.value.isQuizFinished)
+    }
+
+    @Test
+    fun selectionBeforeQuestionsArriveIsIgnored() = runTest {
+        val result = CompletableDeferred<List<QuizQuestion>>()
+        val model = QuizViewModel(FakeQuizDataSource { result.await() })
+        runCurrent()
+        model.selectAnswer(1)
+        model.startQuiz(config.copy(gameMode = "classic"))
+        runCurrent()
+
+        model.selectAnswer(1)
+        model.nextQuestion()
+        assertNull(model.uiState.value.selectedOptionIndex)
+        assertEquals(0, model.uiState.value.correctAnswers)
+
+        result.complete(listOf(question))
+        runCurrent()
+        model.selectAnswer(1)
+        assertEquals(1, model.uiState.value.correctAnswers)
+    }
+
     private inner class FakeQuizDataSource(
         val loadQuestions: suspend (QuizConfig) -> List<QuizQuestion>
     ) : QuizDataSource {
