@@ -355,7 +355,7 @@ class QuizViewModelTest {
     @Test
     fun countdownStartsOnlyWhenQuestionIsDisplayed() = runTest {
         val model = QuizViewModel(FakeQuizDataSource { listOf(question) }) { testScheduler.currentTime }
-        model.startQuiz(config)
+        model.startQuiz(config.copy(gameMode = "classic"))
         runCurrent()
         advanceTimeBy(20_000)
         runCurrent()
@@ -373,7 +373,7 @@ class QuizViewModelTest {
     @Test
     fun expiryCountsOneWrongAnswerAndAllowsNextQuestion() = runTest {
         val model = QuizViewModel(FakeQuizDataSource { listOf(question, question) }) { testScheduler.currentTime }
-        model.startQuiz(config)
+        model.startQuiz(config.copy(gameMode = "classic"))
         runCurrent()
         model.onQuestionDisplayed()
         runCurrent()
@@ -403,7 +403,7 @@ class QuizViewModelTest {
     @Test
     fun answerStopsTimerAndRecordsPreciseDuration() = runTest {
         val model = QuizViewModel(FakeQuizDataSource { listOf(question) }) { testScheduler.currentTime }
-        model.startQuiz(config)
+        model.startQuiz(config.copy(gameMode = "classic"))
         runCurrent()
         model.onQuestionDisplayed()
         runCurrent()
@@ -421,7 +421,7 @@ class QuizViewModelTest {
     @Test
     fun repeatedDisplayDoesNotRestartCountdown() = runTest {
         val model = QuizViewModel(FakeQuizDataSource { listOf(question) }) { testScheduler.currentTime }
-        model.startQuiz(config)
+        model.startQuiz(config.copy(gameMode = "classic"))
         runCurrent()
         model.onQuestionDisplayed()
         runCurrent()
@@ -437,7 +437,7 @@ class QuizViewModelTest {
     fun lateClickExpiresEvenIfTimerCoroutineHasNotResumed() = runTest {
         var clock = 0L
         val model = QuizViewModel(FakeQuizDataSource { listOf(question) }) { clock }
-        model.startQuiz(config)
+        model.startQuiz(config.copy(gameMode = "classic"))
         runCurrent()
         model.onQuestionDisplayed()
         runCurrent()
@@ -454,13 +454,13 @@ class QuizViewModelTest {
     @Test
     fun leavingAndRestartingCancelsOldTimerAndResetsTiming() = runTest {
         val model = QuizViewModel(FakeQuizDataSource { listOf(question) }) { testScheduler.currentTime }
-        model.startQuiz(config)
+        model.startQuiz(config.copy(gameMode = "classic"))
         runCurrent()
         model.onQuestionDisplayed()
         runCurrent()
         advanceTimeBy(5_000)
         model.returnToLobby()
-        model.startQuiz(config)
+        model.startQuiz(config.copy(gameMode = "classic"))
         runCurrent()
         advanceTimeBy(20_000)
         runCurrent()
@@ -475,7 +475,7 @@ class QuizViewModelTest {
     @Test
     fun totalDurationIncludesTimeBetweenQuestionsAndStopsAtFinish() = runTest {
         val model = QuizViewModel(FakeQuizDataSource { listOf(question, question) }) { testScheduler.currentTime }
-        model.startQuiz(config)
+        model.startQuiz(config.copy(gameMode = "classic"))
         runCurrent()
         model.onQuestionDisplayed()
         runCurrent()
@@ -495,6 +495,218 @@ class QuizViewModelTest {
         advanceTimeBy(30_000)
         runCurrent()
         assertEquals(11_000L, model.uiState.value.elapsedGameMillis)
+    }
+
+    @Test
+    fun marathonEndsImmediatelyAfterFirstWrongAnswer() = runTest {
+        val model = QuizViewModel(FakeQuizDataSource { marathonQuestions(0) }) { testScheduler.currentTime }
+        model.startQuiz(config)
+        runCurrent()
+        model.onQuestionDisplayed()
+        advanceTimeBy(2_000)
+        model.selectAnswer(0)
+        model.nextQuestion()
+        model.selectAnswer(1)
+
+        assertTrue(model.uiState.value.isQuizFinished)
+        assertEquals(1, model.uiState.value.incorrectAnswers)
+        assertEquals(0, model.uiState.value.correctAnswers)
+        assertEquals(0, model.uiState.value.currentQuestionIndex)
+        assertEquals(2_000L, model.uiState.value.elapsedGameMillis)
+    }
+
+    @Test
+    fun marathonTimeoutAlsoEndsGameImmediately() = runTest {
+        val model = QuizViewModel(FakeQuizDataSource { marathonQuestions(0) }) { testScheduler.currentTime }
+        model.startQuiz(config)
+        runCurrent()
+        model.onQuestionDisplayed()
+        runCurrent()
+        advanceTimeBy(15_000)
+        runCurrent()
+        assertTrue(model.uiState.value.isQuizFinished)
+        assertTrue(model.uiState.value.isTimeExpired)
+        assertEquals(1, model.uiState.value.incorrectAnswers)
+        assertEquals(listOf(15_000L), model.uiState.value.answerDurationsMillis)
+    }
+
+    @Test
+    fun marathonPrefetchesAtTenRemainingAndRespectsRequestInterval() = runTest {
+        val source = FakeQuizDataSource { marathonQuestions(0) }
+        val model = QuizViewModel(source) { testScheduler.currentTime }
+        model.startQuiz(config)
+        runCurrent()
+        repeat(40) { answerAndContinue(model) }
+        assertEquals(1, source.requests.size)
+        model.onQuestionDisplayed()
+        model.onQuestionDisplayed()
+        runCurrent()
+        assertTrue(model.uiState.value.isLoadingMoreQuestions)
+        advanceTimeBy(4_999)
+        runCurrent()
+        assertEquals(1, source.requests.size)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf(config, config), source.requests)
+        assertEquals(100, model.uiState.value.questions.size)
+        assertEquals(40, model.uiState.value.currentQuestionIndex)
+        assertEquals(40, model.uiState.value.correctAnswers)
+        assertFalse(model.uiState.value.isLoadingMoreQuestions)
+        model.returnToLobby()
+    }
+
+    @Test
+    fun marathonWaitsAtBatchBoundaryAndContinuesWithQuestionFiftyOne() = runTest {
+        val nextBatch = CompletableDeferred<List<QuizQuestion>>()
+        var calls = 0
+        val source = FakeQuizDataSource {
+            calls++
+            if (calls == 1) marathonQuestions(0) else nextBatch.await()
+        }
+        val model = QuizViewModel(source) { testScheduler.currentTime }
+        model.startQuiz(config)
+        runCurrent()
+        repeat(50) { answerAndContinue(model) }
+        runCurrent()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(50, model.uiState.value.currentQuestionIndex)
+        assertFalse(model.uiState.value.isQuizFinished)
+        assertTrue(model.uiState.value.isLoadingMoreQuestions)
+        assertEquals(50, model.uiState.value.correctAnswers)
+        model.onQuestionDisplayed()
+        assertFalse(model.uiState.value.hasAnswered)
+
+        nextBatch.complete(marathonQuestions(50))
+        runCurrent()
+        assertEquals("Marathon question 50", model.uiState.value.questions[50].text)
+        assertEquals(100, model.uiState.value.questions.size)
+        assertEquals(50, model.uiState.value.answerDurationsMillis.size)
+        model.onQuestionDisplayed()
+        model.selectAnswer(1)
+        assertEquals(51, model.uiState.value.correctAnswers)
+        assertFalse(model.uiState.value.isQuizFinished)
+        model.returnToLobby()
+    }
+
+    @Test
+    fun prefetchFailureAndRetryKeepAllExistingProgress() = runTest {
+        var calls = 0
+        val source = FakeQuizDataSource {
+            calls++
+            when (calls) {
+                1 -> marathonQuestions(0)
+                2 -> throw IOException("offline")
+                else -> marathonQuestions(50)
+            }
+        }
+        val model = QuizViewModel(source) { testScheduler.currentTime }
+        model.startQuiz(config)
+        runCurrent()
+        repeat(50) { answerAndContinue(model) }
+        runCurrent()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertFalse(model.uiState.value.isLoadingMoreQuestions)
+        assertTrue(model.uiState.value.moreQuestionsError!!.contains("internet"))
+        assertEquals(50, model.uiState.value.correctAnswers)
+        assertEquals(50, model.uiState.value.currentQuestionIndex)
+
+        model.retryMoreQuestions()
+        model.retryMoreQuestions()
+        assertNull(model.uiState.value.moreQuestionsError)
+        runCurrent()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(3, source.requests.size)
+        assertEquals(100, model.uiState.value.questions.size)
+        assertEquals(50, model.uiState.value.currentQuestionIndex)
+        assertEquals(50, model.uiState.value.correctAnswers)
+        assertEquals(50, model.uiState.value.answerDurationsMillis.size)
+        model.returnToLobby()
+    }
+
+    @Test
+    fun finishingMarathonRejectsLatePrefetchResponse() = runTest {
+        val delayedBatch = CompletableDeferred<List<QuizQuestion>>()
+        var calls = 0
+        val model = QuizViewModel(FakeQuizDataSource {
+            calls++
+            if (calls == 1) marathonQuestions(0)
+            else withContext(NonCancellable) { delayedBatch.await() }
+        }) { testScheduler.currentTime }
+        model.startQuiz(config)
+        runCurrent()
+        repeat(40) { answerAndContinue(model) }
+        model.onQuestionDisplayed()
+        runCurrent()
+        advanceTimeBy(5_000)
+        runCurrent()
+        model.selectAnswer(0)
+        assertTrue(model.uiState.value.isQuizFinished)
+        assertFalse(model.uiState.value.isLoadingMoreQuestions)
+        delayedBatch.complete(marathonQuestions(50))
+        runCurrent()
+        assertEquals(50, model.uiState.value.questions.size)
+        assertEquals(40, model.uiState.value.correctAnswers)
+        assertEquals(1, model.uiState.value.incorrectAnswers)
+    }
+
+    @Test
+    fun returningToLobbyRejectsOldPrefetchEvenAfterStartingNewGame() = runTest {
+        val delayedBatch = CompletableDeferred<List<QuizQuestion>>()
+        var calls = 0
+        val model = QuizViewModel(FakeQuizDataSource {
+            calls++
+            when (calls) {
+                1 -> marathonQuestions(0)
+                2 -> withContext(NonCancellable) { delayedBatch.await() }
+                else -> listOf(question.copy(text = "New classic game"))
+            }
+        }) { testScheduler.currentTime }
+        model.startQuiz(config)
+        runCurrent()
+        repeat(40) { answerAndContinue(model) }
+        model.onQuestionDisplayed()
+        runCurrent()
+        advanceTimeBy(5_000)
+        runCurrent()
+        model.returnToLobby()
+        model.startQuiz(config.copy(gameMode = "classic"))
+        runCurrent()
+        delayedBatch.complete(marathonQuestions(50))
+        runCurrent()
+        assertEquals(1, model.uiState.value.questions.size)
+        assertEquals("New classic game", model.uiState.value.questions.single().text)
+        assertEquals(0, model.uiState.value.correctAnswers)
+        assertNull(model.uiState.value.moreQuestionsError)
+        assertFalse(model.uiState.value.isLoadingMoreQuestions)
+    }
+
+    @Test
+    fun classicGameDoesNotPrefetchOrFinishOnFirstMistake() = runTest {
+        val source = FakeQuizDataSource { listOf(question, question) }
+        val model = QuizViewModel(source) { testScheduler.currentTime }
+        model.startQuiz(config.copy(gameMode = "classic"))
+        runCurrent()
+        model.onQuestionDisplayed()
+        model.selectAnswer(0)
+        model.nextQuestion()
+        runCurrent()
+        assertFalse(model.uiState.value.isQuizFinished)
+        assertEquals(1, model.uiState.value.currentQuestionIndex)
+        assertEquals(1, source.requests.size)
+        model.returnToLobby()
+    }
+
+    private fun marathonQuestions(start: Int) = (start until start + 50).map {
+        question.copy(text = "Marathon question $it")
+    }
+
+    private fun answerAndContinue(model: QuizViewModel) {
+        model.onQuestionDisplayed()
+        model.selectAnswer(1)
+        model.nextQuestion()
     }
 
     private inner class FakeQuizDataSource(

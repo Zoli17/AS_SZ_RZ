@@ -30,6 +30,7 @@ fun QuizQuestionScreen(
     onSelectAnswer: (Int) -> Unit,
     onNextQuestion: () -> Unit,
     onRetry: () -> Unit,
+    onRetryMoreQuestions: () -> Unit,
     onReturnToLobby: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -79,16 +80,36 @@ fun QuizQuestionScreen(
                 state.isQuizFinished -> {
                     item {
                         Text("Kvíz dokončený", style = MaterialTheme.typography.titleLarge)
+                        if (state.config?.gameMode == "marathon") {
+                            Text(if (state.isTimeExpired) "Maratón ukončil vypršaný čas."
+                                else "Maratón ukončila nesprávna odpoveď.")
+                        }
                         Text("Správne: ${state.correctAnswers}")
                         Text("Nesprávne: ${state.incorrectAnswers}")
                         Text("Trvanie hry: ${state.elapsedGameMillis / 1_000} s")
                     }
                 }
 
+                question == null && state.config?.gameMode == "marathon" -> {
+                    item {
+                        val moreError = state.moreQuestionsError
+                        if (moreError != null) {
+                            Text(moreError, color = MaterialTheme.colorScheme.error)
+                            Button(onClick = onRetryMoreQuestions) { Text("Načítať ďalšie otázky znova") }
+                        } else {
+                            CircularProgressIndicator()
+                            Text("Načítavam ďalšie otázky…")
+                        }
+                        Text("Skóre zostáva zachované: ${state.correctAnswers} správnych odpovedí.")
+                    }
+                }
+
                 question != null -> {
                     item {
                         Text(
-                            "Otázka ${state.currentQuestionIndex + 1} z ${state.questions.size}",
+                            if (state.config?.gameMode == "marathon")
+                                "Otázka ${state.currentQuestionIndex + 1} · Maratón"
+                            else "Otázka ${state.currentQuestionIndex + 1} z ${state.questions.size}",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(question.category)
@@ -99,6 +120,18 @@ fun QuizQuestionScreen(
                                 MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                         )
                         Text(question.text, style = MaterialTheme.typography.titleLarge)
+                    }
+
+                    if (state.isLoadingMoreQuestions || state.moreQuestionsError != null) {
+                        item {
+                            val moreError = state.moreQuestionsError
+                            if (moreError != null) {
+                                Text(moreError, color = MaterialTheme.colorScheme.error)
+                                Button(onClick = onRetryMoreQuestions) { Text("Načítať ďalšie otázky znova") }
+                            } else {
+                                Text("Ďalšie otázky sa pripravujú na pozadí…")
+                            }
+                        }
                     }
 
                     itemsIndexed(question.options) { index, option ->
@@ -164,7 +197,8 @@ fun QuizQuestionScreen(
         ) {
             Button(onClick = onNextQuestion) {
                 Text(
-                    if (state.currentQuestionIndex == state.questions.lastIndex)
+                    if (state.config?.gameMode != "marathon" &&
+                        state.currentQuestionIndex == state.questions.lastIndex)
                         "Dokončiť kvíz" else "Ďalšia otázka"
                 )
             }

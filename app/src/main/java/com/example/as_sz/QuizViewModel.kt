@@ -32,7 +32,9 @@ data class QuizUiState(
     val timeRemainingSeconds: Int = 15,
     val isTimeExpired: Boolean = false,
     val answerDurationsMillis: List<Long> = emptyList(),
-    val elapsedGameMillis: Long = 0
+    val elapsedGameMillis: Long = 0,
+    val isLoadingMoreQuestions: Boolean = false,
+    val moreQuestionsError: String? = null
 ) {
     val hasAnswered: Boolean
         get() = selectedOptionIndex != null || isTimeExpired
@@ -50,6 +52,8 @@ class QuizViewModel(
     private var questionTimerJob: Job? = null
     private var questionStartedAtMillis: Long? = null
     private var gameStartedAtMillis: Long? = null
+    private var moreQuestionsJob: Job? = null
+    private var lastQuestionsRequestAtMillis: Long? = null
 
     private fun stopQuestionTimer() {
         questionTimerJob?.cancel()
@@ -102,6 +106,8 @@ class QuizViewModel(
         }
 
         stopQuestionTimer()
+        moreQuestionsJob?.cancel()
+        moreQuestionsJob = null
         gameStartedAtMillis = null
         _uiState.update {
             it.copy(
@@ -117,12 +123,15 @@ class QuizViewModel(
                 timeRemainingSeconds = 15,
                 isTimeExpired = false,
                 answerDurationsMillis = emptyList(),
-                elapsedGameMillis = 0
+                elapsedGameMillis = 0,
+                isLoadingMoreQuestions = false,
+                moreQuestionsError = null
             )
         }
 
         questionsJob = viewModelScope.launch {
             try {
+                lastQuestionsRequestAtMillis = nowMillis()
                 val questions = repository.getQuestions(config)
                 currentCoroutineContext().ensureActive()
 
@@ -149,6 +158,53 @@ class QuizViewModel(
         startQuiz(config)
     }
 
+    fun retryMoreQuestions() {
+        loadMoreQuestions()
+    }
+
+    private fun loadMoreQuestions() {
+        val state = _uiState.value
+        val config = state.config ?: return
+        if (config.gameMode != "marathon" || state.isQuizFinished ||
+            state.isLoadingQuestions || state.isLoadingMoreQuestions || state.questions.isEmpty()
+        ) return
+
+        _uiState.update { it.copy(isLoadingMoreQuestions = true, moreQuestionsError = null) }
+        moreQuestionsJob = viewModelScope.launch {
+            try {
+                val previousRequest = lastQuestionsRequestAtMillis
+                if (previousRequest != null) {
+                    val waitMillis = (REQUEST_INTERVAL_MILLIS - (nowMillis() - previousRequest))
+                        .coerceAtLeast(0)
+                    delay(waitMillis)
+                }
+                lastQuestionsRequestAtMillis = nowMillis()
+                val questions = repository.getQuestions(config)
+                currentCoroutineContext().ensureActive()
+                if (questions.isEmpty()) throw QuizApiException("Server nevrátil ďalšie otázky.")
+                _uiState.update {
+                    it.copy(
+                        questions = it.questions + questions,
+                        isLoadingMoreQuestions = false
+                    )
+                }
+            } catch (exception: IOException) {
+                showMoreQuestionsError("Ďalšie otázky sa nepodarilo načítať. Skontroluj internet.")
+            } catch (exception: HttpException) {
+                showMoreQuestionsError("Server vrátil chybu ${exception.code()} pri dočítavaní.")
+            } catch (exception: JsonParseException) {
+                showMoreQuestionsError("Odpoveď s ďalšími otázkami sa nepodarilo spracovať.")
+            } catch (exception: QuizApiException) {
+                showMoreQuestionsError(exception.message ?: "Ďalšie otázky nie sú dostupné.")
+            }
+        }
+    }
+
+    private suspend fun showMoreQuestionsError(message: String) {
+        currentCoroutineContext().ensureActive()
+        _uiState.update { it.copy(isLoadingMoreQuestions = false, moreQuestionsError = message) }
+    }
+
     fun onQuestionDisplayed() {
         val state = _uiState.value
         if (state.config == null || state.isLoadingQuestions ||
@@ -160,6 +216,12 @@ class QuizViewModel(
         val startedAt = nowMillis()
         questionStartedAtMillis = startedAt
         if (gameStartedAtMillis == null) gameStartedAtMillis = startedAt
+
+        if (state.config.gameMode == "marathon" && state.moreQuestionsError == null &&
+            state.questions.size - state.currentQuestionIndex <= PREFETCH_THRESHOLD
+        ) {
+            loadMoreQuestions()
+        }
 
         questionTimerJob = viewModelScope.launch {
             while (true) {
@@ -199,7 +261,12 @@ class QuizViewModel(
         val duration = (now - startedAt).coerceIn(0L, QUESTION_LIMIT_MILLIS)
         val expired = timedOut || now - startedAt >= QUESTION_LIMIT_MILLIS
         val isCorrect = !expired && optionIndex == question.correctOptionIndex
+        val finishMarathon = state.config.gameMode == "marathon" && !isCorrect
         stopQuestionTimer()
+        if (finishMarathon) {
+            moreQuestionsJob?.cancel()
+            moreQuestionsJob = null
+        }
         _uiState.update {
             it.copy(
                 selectedOptionIndex = if (expired) null else optionIndex,
@@ -208,12 +275,31 @@ class QuizViewModel(
                 correctAnswers = it.correctAnswers + if (isCorrect) 1 else 0,
                 incorrectAnswers = it.incorrectAnswers + if (isCorrect) 0 else 1,
                 answerDurationsMillis = it.answerDurationsMillis + duration,
-                elapsedGameMillis = now - (gameStartedAtMillis ?: now)
+                elapsedGameMillis = now - (gameStartedAtMillis ?: now),
+                isQuizFinished = finishMarathon,
+                isLoadingMoreQuestions = if (finishMarathon) false else it.isLoadingMoreQuestions,
+                moreQuestionsError = if (finishMarathon) null else it.moreQuestionsError
             )
         }
     }
 
     fun nextQuestion() {
+        val current = _uiState.value
+        if (current.config?.gameMode == "marathon") {
+            if (current.isLoadingQuestions || current.isQuizFinished || !current.hasAnswered) return
+            _uiState.update {
+                it.copy(
+                    currentQuestionIndex = it.currentQuestionIndex + 1,
+                    selectedOptionIndex = null,
+                    isTimeExpired = false,
+                    timeRemainingSeconds = 15
+                )
+            }
+            if (_uiState.value.currentQuestionIndex >= _uiState.value.questions.size &&
+                _uiState.value.moreQuestionsError == null
+            ) loadMoreQuestions()
+            return
+        }
         _uiState.update { state ->
             if (state.config == null || state.isLoadingQuestions ||
                 state.questionsError != null || state.isQuizFinished ||
@@ -240,6 +326,8 @@ class QuizViewModel(
 
     fun returnToLobby() {
         stopQuestionTimer()
+        moreQuestionsJob?.cancel()
+        moreQuestionsJob = null
         gameStartedAtMillis = null
         questionsJob?.cancel()
         questionsJob = null
@@ -257,7 +345,9 @@ class QuizViewModel(
                 timeRemainingSeconds = 15,
                 isTimeExpired = false,
                 answerDurationsMillis = emptyList(),
-                elapsedGameMillis = 0
+                elapsedGameMillis = 0,
+                isLoadingMoreQuestions = false,
+                moreQuestionsError = null
             )
         }
     }
@@ -271,6 +361,8 @@ class QuizViewModel(
 
     companion object {
         private const val QUESTION_LIMIT_MILLIS = 15_000L
+        private const val PREFETCH_THRESHOLD = 10
+        private const val REQUEST_INTERVAL_MILLIS = 5_000L
 
         fun factory(repository: QuizDataSource) = viewModelFactory {
             initializer {

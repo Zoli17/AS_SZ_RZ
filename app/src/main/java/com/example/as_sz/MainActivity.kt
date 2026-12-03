@@ -352,6 +352,7 @@ fun QuizScreen(
             onSelectAnswer = viewModel::selectAnswer,
             onNextQuestion = viewModel::nextQuestion,
             onRetry = viewModel::retryQuestions,
+            onRetryMoreQuestions = viewModel::retryMoreQuestions,
             onReturnToLobby = viewModel::returnToLobby,
             modifier = modifier
         )

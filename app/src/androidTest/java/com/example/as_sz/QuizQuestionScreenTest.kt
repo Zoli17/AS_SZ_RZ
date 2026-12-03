@@ -34,6 +34,7 @@ class QuizQuestionScreenTest {
                     onQuestionDisplayed = {},
                     onSelectAnswer = {},
                     onNextQuestion = {},
+                    onRetryMoreQuestions = {},
                     onRetry = {},
                     onReturnToLobby = { returned = true }
                 )
@@ -55,6 +56,7 @@ class QuizQuestionScreenTest {
                     onQuestionDisplayed = {},
                     onSelectAnswer = {},
                     onNextQuestion = {},
+                    onRetryMoreQuestions = {},
                     onRetry = { retries++ },
                     onReturnToLobby = {}
                 )
@@ -77,6 +79,7 @@ class QuizQuestionScreenTest {
                     onQuestionDisplayed = {},
                     onSelectAnswer = {},
                     onNextQuestion = {},
+                    onRetryMoreQuestions = {},
                     onRetry = {},
                     onReturnToLobby = {}
                 )
@@ -154,6 +157,7 @@ class QuizQuestionScreenTest {
                     onQuestionDisplayed = {},
                     onSelectAnswer = {},
                     onNextQuestion = {},
+                    onRetryMoreQuestions = {},
                     onRetry = {},
                     onReturnToLobby = {}
                 )
@@ -167,6 +171,76 @@ class QuizQuestionScreenTest {
         composeRule.onNodeWithText("Čas vypršal. Otázka sa počíta ako nesprávna.")
             .performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Dokončiť kvíz").assertIsDisplayed()
+    }
+
+    @Test
+    fun marathonWrongAnswerOpensResultImmediately() {
+        val model = modelWithQuestions(listOf(question, question.copy(text = "Second question")))
+        composeRule.setContent {
+            AS_SZTheme { QuizScreen(viewModel = model, onNavigateBack = {}) }
+        }
+        composeRule.onNodeWithText("Maratón").performClick()
+        composeRule.onNodeWithText("Začať kvíz").performClick()
+        composeRule.onNodeWithText("1. 3").performScrollTo().performClick()
+        composeRule.onNodeWithText("Kvíz dokončený").assertIsDisplayed()
+        composeRule.onNodeWithText("Maratón ukončila nesprávna odpoveď.").assertIsDisplayed()
+        composeRule.onNodeWithText("Nesprávne: 1").assertIsDisplayed()
+        composeRule.onNodeWithText("Ďalšia otázka").assertDoesNotExist()
+    }
+
+    @Test
+    fun marathonBoundaryShowsLoadingAndPreservedScore() {
+        composeRule.setContent {
+            AS_SZTheme {
+                QuizQuestionScreen(
+                    state = QuizUiState(
+                        config = QuizConfig(null, "", "multiple", "marathon"),
+                        questions = listOf(question),
+                        currentQuestionIndex = 1,
+                        correctAnswers = 1,
+                        isLoadingMoreQuestions = true
+                    ),
+                    onQuestionDisplayed = {},
+                    onSelectAnswer = {},
+                    onNextQuestion = {},
+                    onRetry = {},
+                    onRetryMoreQuestions = {},
+                    onReturnToLobby = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("Načítavam ďalšie otázky…").assertIsDisplayed()
+        composeRule.onNodeWithText("Skóre zostáva zachované: 1 správnych odpovedí.").assertIsDisplayed()
+        composeRule.onNodeWithText("Kvíz dokončený").assertDoesNotExist()
+        composeRule.onNodeWithText("Dokončiť kvíz").assertDoesNotExist()
+    }
+
+    @Test
+    fun marathonBoundaryErrorOffersRetryInsteadOfRestartingGame() {
+        var retries = 0
+        composeRule.setContent {
+            AS_SZTheme {
+                QuizQuestionScreen(
+                    state = QuizUiState(
+                        config = QuizConfig(null, "", "multiple", "marathon"),
+                        questions = listOf(question),
+                        currentQuestionIndex = 1,
+                        correctAnswers = 1,
+                        moreQuestionsError = "Výpadok siete."
+                    ),
+                    onQuestionDisplayed = {},
+                    onSelectAnswer = {},
+                    onNextQuestion = {},
+                    onRetry = {},
+                    onRetryMoreQuestions = { retries++ },
+                    onReturnToLobby = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("Výpadok siete.").assertIsDisplayed()
+        composeRule.onNodeWithText("Načítať ďalšie otázky znova").performClick()
+        composeRule.runOnIdle { assertEquals(1, retries) }
+        composeRule.onNodeWithText("Kvíz dokončený").assertDoesNotExist()
     }
 
     private fun modelWithQuestions(questions: List<QuizQuestion>) = QuizViewModel(
