@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -214,8 +215,11 @@ class QuizViewModelTest {
         model.startQuiz(config.copy(gameMode = "classic"))
         runCurrent()
 
+        model.onQuestionDisplayed()
         model.selectAnswer(1)
+        model.onQuestionDisplayed()
         model.selectAnswer(1)
+        model.onQuestionDisplayed()
         model.selectAnswer(0)
 
         assertEquals(1, model.uiState.value.selectedOptionIndex)
@@ -232,6 +236,7 @@ class QuizViewModelTest {
         model.startQuiz(config.copy(gameMode = "classic"))
         runCurrent()
 
+        model.onQuestionDisplayed()
         model.selectAnswer(0)
 
         assertEquals(0, model.uiState.value.correctAnswers)
@@ -247,7 +252,9 @@ class QuizViewModelTest {
         model.startQuiz(config.copy(gameMode = "classic"))
         runCurrent()
 
+        model.onQuestionDisplayed()
         model.selectAnswer(-1)
+        model.onQuestionDisplayed()
         model.selectAnswer(2)
         model.nextQuestion()
 
@@ -263,6 +270,7 @@ class QuizViewModelTest {
         runCurrent()
         model.startQuiz(config.copy(gameMode = "classic"))
         runCurrent()
+        model.onQuestionDisplayed()
         model.selectAnswer(1)
 
         model.nextQuestion()
@@ -280,10 +288,12 @@ class QuizViewModelTest {
         runCurrent()
         model.startQuiz(config.copy(gameMode = "classic"))
         runCurrent()
+        model.onQuestionDisplayed()
         model.selectAnswer(1)
 
         model.nextQuestion()
         model.nextQuestion()
+        model.onQuestionDisplayed()
         model.selectAnswer(0)
 
         assertTrue(model.uiState.value.isQuizFinished)
@@ -298,6 +308,7 @@ class QuizViewModelTest {
         runCurrent()
         model.startQuiz(config.copy(gameMode = "classic"))
         runCurrent()
+        model.onQuestionDisplayed()
         model.selectAnswer(0)
         model.nextQuestion()
 
@@ -323,10 +334,12 @@ class QuizViewModelTest {
         val result = CompletableDeferred<List<QuizQuestion>>()
         val model = QuizViewModel(FakeQuizDataSource { result.await() })
         runCurrent()
+        model.onQuestionDisplayed()
         model.selectAnswer(1)
         model.startQuiz(config.copy(gameMode = "classic"))
         runCurrent()
 
+        model.onQuestionDisplayed()
         model.selectAnswer(1)
         model.nextQuestion()
         assertNull(model.uiState.value.selectedOptionIndex)
@@ -334,8 +347,154 @@ class QuizViewModelTest {
 
         result.complete(listOf(question))
         runCurrent()
+        model.onQuestionDisplayed()
         model.selectAnswer(1)
         assertEquals(1, model.uiState.value.correctAnswers)
+    }
+
+    @Test
+    fun countdownStartsOnlyWhenQuestionIsDisplayed() = runTest {
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question) }) { testScheduler.currentTime }
+        model.startQuiz(config)
+        runCurrent()
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertEquals(15, model.uiState.value.timeRemainingSeconds)
+        assertFalse(model.uiState.value.hasAnswered)
+
+        model.onQuestionDisplayed()
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(14, model.uiState.value.timeRemainingSeconds)
+        model.returnToLobby()
+    }
+
+    @Test
+    fun expiryCountsOneWrongAnswerAndAllowsNextQuestion() = runTest {
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question, question) }) { testScheduler.currentTime }
+        model.startQuiz(config)
+        runCurrent()
+        model.onQuestionDisplayed()
+        runCurrent()
+        advanceTimeBy(15_000)
+        runCurrent()
+
+        assertEquals(0, model.uiState.value.timeRemainingSeconds)
+        assertTrue(model.uiState.value.isTimeExpired)
+        assertTrue(model.uiState.value.hasAnswered)
+        assertNull(model.uiState.value.selectedOptionIndex)
+        assertEquals(1, model.uiState.value.incorrectAnswers)
+        assertEquals(listOf(15_000L), model.uiState.value.answerDurationsMillis)
+        model.selectAnswer(1)
+        model.onQuestionDisplayed()
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertEquals(1, model.uiState.value.incorrectAnswers)
+        assertEquals(0, model.uiState.value.correctAnswers)
+
+        model.nextQuestion()
+        assertEquals(1, model.uiState.value.currentQuestionIndex)
+        assertEquals(15, model.uiState.value.timeRemainingSeconds)
+        assertFalse(model.uiState.value.hasAnswered)
+        model.returnToLobby()
+    }
+
+    @Test
+    fun answerStopsTimerAndRecordsPreciseDuration() = runTest {
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question) }) { testScheduler.currentTime }
+        model.startQuiz(config)
+        runCurrent()
+        model.onQuestionDisplayed()
+        runCurrent()
+        advanceTimeBy(2_345)
+        model.selectAnswer(1)
+        advanceTimeBy(30_000)
+        runCurrent()
+
+        assertEquals(listOf(2_345L), model.uiState.value.answerDurationsMillis)
+        assertEquals(1, model.uiState.value.correctAnswers)
+        assertEquals(0, model.uiState.value.incorrectAnswers)
+        assertFalse(model.uiState.value.isTimeExpired)
+    }
+
+    @Test
+    fun repeatedDisplayDoesNotRestartCountdown() = runTest {
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question) }) { testScheduler.currentTime }
+        model.startQuiz(config)
+        runCurrent()
+        model.onQuestionDisplayed()
+        runCurrent()
+        advanceTimeBy(5_000)
+        model.onQuestionDisplayed()
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertTrue(model.uiState.value.isTimeExpired)
+        assertEquals(listOf(15_000L), model.uiState.value.answerDurationsMillis)
+    }
+
+    @Test
+    fun lateClickExpiresEvenIfTimerCoroutineHasNotResumed() = runTest {
+        var clock = 0L
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question) }) { clock }
+        model.startQuiz(config)
+        runCurrent()
+        model.onQuestionDisplayed()
+        runCurrent()
+
+        clock = 15_000L
+        model.selectAnswer(1)
+        runCurrent()
+        assertTrue(model.uiState.value.isTimeExpired)
+        assertEquals(0, model.uiState.value.correctAnswers)
+        assertEquals(1, model.uiState.value.incorrectAnswers)
+        assertNull(model.uiState.value.selectedOptionIndex)
+    }
+
+    @Test
+    fun leavingAndRestartingCancelsOldTimerAndResetsTiming() = runTest {
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question) }) { testScheduler.currentTime }
+        model.startQuiz(config)
+        runCurrent()
+        model.onQuestionDisplayed()
+        runCurrent()
+        advanceTimeBy(5_000)
+        model.returnToLobby()
+        model.startQuiz(config)
+        runCurrent()
+        advanceTimeBy(20_000)
+        runCurrent()
+
+        assertFalse(model.uiState.value.hasAnswered)
+        assertEquals(15, model.uiState.value.timeRemainingSeconds)
+        assertEquals(0L, model.uiState.value.elapsedGameMillis)
+        assertTrue(model.uiState.value.answerDurationsMillis.isEmpty())
+        assertEquals(0, model.uiState.value.incorrectAnswers)
+    }
+
+    @Test
+    fun totalDurationIncludesTimeBetweenQuestionsAndStopsAtFinish() = runTest {
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question, question) }) { testScheduler.currentTime }
+        model.startQuiz(config)
+        runCurrent()
+        model.onQuestionDisplayed()
+        runCurrent()
+        advanceTimeBy(2_000)
+        model.selectAnswer(1)
+        advanceTimeBy(3_000)
+        model.nextQuestion()
+        model.onQuestionDisplayed()
+        runCurrent()
+        advanceTimeBy(5_000)
+        model.selectAnswer(0)
+        advanceTimeBy(1_000)
+        model.nextQuestion()
+        assertTrue(model.uiState.value.isQuizFinished)
+        assertEquals(listOf(2_000L, 5_000L), model.uiState.value.answerDurationsMillis)
+        assertEquals(11_000L, model.uiState.value.elapsedGameMillis)
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(11_000L, model.uiState.value.elapsedGameMillis)
     }
 
     private inner class FakeQuizDataSource(

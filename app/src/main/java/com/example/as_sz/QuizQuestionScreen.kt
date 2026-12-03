@@ -26,6 +26,7 @@ import com.example.as_sz.ui.theme.OnIncorrectAnswerContainer
 @Composable
 fun QuizQuestionScreen(
     state: QuizUiState,
+    onQuestionDisplayed: () -> Unit,
     onSelectAnswer: (Int) -> Unit,
     onNextQuestion: () -> Unit,
     onRetry: () -> Unit,
@@ -34,11 +35,17 @@ fun QuizQuestionScreen(
 ) {
     val question = state.questions.getOrNull(state.currentQuestionIndex)
     val error = state.questionsError
-    val hasAnswered = state.selectedOptionIndex != null
+    val hasAnswered = state.hasAnswered
     val listState = rememberLazyListState()
 
     LaunchedEffect(state.currentQuestionIndex, state.isQuizFinished) {
         listState.scrollToItem(0)
+    }
+
+    LaunchedEffect(question, state.currentQuestionIndex, state.isQuizFinished) {
+        if (question != null && !state.isLoadingQuestions && error == null && !state.isQuizFinished) {
+            onQuestionDisplayed()
+        }
     }
 
     Column(
@@ -74,6 +81,7 @@ fun QuizQuestionScreen(
                         Text("Kvíz dokončený", style = MaterialTheme.typography.titleLarge)
                         Text("Správne: ${state.correctAnswers}")
                         Text("Nesprávne: ${state.incorrectAnswers}")
+                        Text("Trvanie hry: ${state.elapsedGameMillis / 1_000} s")
                     }
                 }
 
@@ -85,6 +93,11 @@ fun QuizQuestionScreen(
                         )
                         Text(question.category)
                         Text("Správne: ${state.correctAnswers}, nesprávne: ${state.incorrectAnswers}")
+                        Text(
+                            text = "Zostávajúci čas: ${state.timeRemainingSeconds} s",
+                            color = if (state.timeRemainingSeconds <= 5 && !hasAnswered)
+                                MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                        )
                         Text(question.text, style = MaterialTheme.typography.titleLarge)
                     }
 
@@ -126,10 +139,16 @@ fun QuizQuestionScreen(
                     if (hasAnswered) {
                         item {
                             Text(
-                                text = if (state.selectedOptionIndex == question.correctOptionIndex)
-                                    "Správne!" else "Nesprávne.",
+                                text = when {
+                                    state.isTimeExpired -> "Čas vypršal. Otázka sa počíta ako nesprávna."
+                                    state.selectedOptionIndex == question.correctOptionIndex -> "Správne!"
+                                    else -> "Nesprávne."
+                                },
                                 style = MaterialTheme.typography.titleMedium
                             )
+                            state.answerDurationsMillis.lastOrNull()?.let { duration ->
+                                Text("Čas odpovede: ${duration / 1_000} s")
+                            }
                         }
                     }
                 }

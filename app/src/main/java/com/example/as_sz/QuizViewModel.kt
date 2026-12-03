@@ -8,6 +8,7 @@ import com.google.gson.JsonParseException
 import java.io.IOException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,17 +28,34 @@ data class QuizUiState(
     val selectedOptionIndex: Int? = null,
     val correctAnswers: Int = 0,
     val incorrectAnswers: Int = 0,
-    val isQuizFinished: Boolean = false
-)
+    val isQuizFinished: Boolean = false,
+    val timeRemainingSeconds: Int = 15,
+    val isTimeExpired: Boolean = false,
+    val answerDurationsMillis: List<Long> = emptyList(),
+    val elapsedGameMillis: Long = 0
+) {
+    val hasAnswered: Boolean
+        get() = selectedOptionIndex != null || isTimeExpired
+}
 
 class QuizViewModel(
-    private val repository: QuizDataSource
+    private val repository: QuizDataSource,
+    private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000 }
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(QuizUiState())
     val uiState = _uiState.asStateFlow()
 
     private var questionsJob: Job? = null //okdaz na spustenu ulohu
+    private var questionTimerJob: Job? = null
+    private var questionStartedAtMillis: Long? = null
+    private var gameStartedAtMillis: Long? = null
+
+    private fun stopQuestionTimer() {
+        questionTimerJob?.cancel()
+        questionTimerJob = null
+        questionStartedAtMillis = null
+    }
 
     init {
         loadCategories()
@@ -83,6 +101,8 @@ class QuizViewModel(
             return
         }
 
+        stopQuestionTimer()
+        gameStartedAtMillis = null
         _uiState.update {
             it.copy(
                 config = config,
@@ -93,7 +113,11 @@ class QuizViewModel(
                 selectedOptionIndex = null,
                 correctAnswers = 0,
                 incorrectAnswers = 0,
-                isQuizFinished = false
+                isQuizFinished = false,
+                timeRemainingSeconds = 15,
+                isTimeExpired = false,
+                answerDurationsMillis = emptyList(),
+                elapsedGameMillis = 0
             )
         }
 
@@ -125,22 +149,66 @@ class QuizViewModel(
         startQuiz(config)
     }
 
-    fun selectAnswer(optionIndex: Int) {
-        _uiState.update { state ->
-            val question = state.questions.getOrNull(state.currentQuestionIndex)
-            if (state.config == null || state.isLoadingQuestions ||
-                state.questionsError != null || state.isQuizFinished ||
-                state.selectedOptionIndex != null || question == null ||
-                optionIndex !in question.options.indices
-            ) {
-                return@update state
-            }
+    fun onQuestionDisplayed() {
+        val state = _uiState.value
+        if (state.config == null || state.isLoadingQuestions ||
+            state.questionsError != null || state.isQuizFinished || state.hasAnswered ||
+            state.questions.getOrNull(state.currentQuestionIndex) == null ||
+            questionStartedAtMillis != null
+        ) return
 
-            val isCorrect = optionIndex == question.correctOptionIndex
-            state.copy(
-                selectedOptionIndex = optionIndex,
-                correctAnswers = state.correctAnswers + if (isCorrect) 1 else 0,
-                incorrectAnswers = state.incorrectAnswers + if (isCorrect) 0 else 1
+        val startedAt = nowMillis()
+        questionStartedAtMillis = startedAt
+        if (gameStartedAtMillis == null) gameStartedAtMillis = startedAt
+
+        questionTimerJob = viewModelScope.launch {
+            while (true) {
+                val now = nowMillis()
+                val remainingMillis = (QUESTION_LIMIT_MILLIS - (now - startedAt)).coerceAtLeast(0)
+                _uiState.update {
+                    it.copy(
+                        timeRemainingSeconds = ((remainingMillis + 999) / 1_000).toInt(),
+                        elapsedGameMillis = now - (gameStartedAtMillis ?: now)
+                    )
+                }
+                if (remainingMillis == 0L) {
+                    completeQuestion(optionIndex = null, timedOut = true)
+                    break
+                }
+                delay(minOf(100L, remainingMillis))
+            }
+        }
+    }
+
+    fun selectAnswer(optionIndex: Int) {
+        val state = _uiState.value
+        val question = state.questions.getOrNull(state.currentQuestionIndex) ?: return
+        if (optionIndex !in question.options.indices) return
+        completeQuestion(optionIndex, timedOut = false)
+    }
+
+    private fun completeQuestion(optionIndex: Int?, timedOut: Boolean) {
+        val state = _uiState.value
+        val question = state.questions.getOrNull(state.currentQuestionIndex) ?: return
+        val startedAt = questionStartedAtMillis ?: return
+        if (state.config == null || state.isLoadingQuestions ||
+            state.questionsError != null || state.isQuizFinished || state.hasAnswered
+        ) return
+
+        val now = nowMillis()
+        val duration = (now - startedAt).coerceIn(0L, QUESTION_LIMIT_MILLIS)
+        val expired = timedOut || now - startedAt >= QUESTION_LIMIT_MILLIS
+        val isCorrect = !expired && optionIndex == question.correctOptionIndex
+        stopQuestionTimer()
+        _uiState.update {
+            it.copy(
+                selectedOptionIndex = if (expired) null else optionIndex,
+                isTimeExpired = expired,
+                timeRemainingSeconds = ((QUESTION_LIMIT_MILLIS - duration + 999) / 1_000).toInt(),
+                correctAnswers = it.correctAnswers + if (isCorrect) 1 else 0,
+                incorrectAnswers = it.incorrectAnswers + if (isCorrect) 0 else 1,
+                answerDurationsMillis = it.answerDurationsMillis + duration,
+                elapsedGameMillis = now - (gameStartedAtMillis ?: now)
             )
         }
     }
@@ -149,23 +217,30 @@ class QuizViewModel(
         _uiState.update { state ->
             if (state.config == null || state.isLoadingQuestions ||
                 state.questionsError != null || state.isQuizFinished ||
-                state.selectedOptionIndex == null || state.questions.isEmpty()
+                !state.hasAnswered || state.questions.isEmpty()
             ) {
                 return@update state
             }
 
             if (state.currentQuestionIndex == state.questions.lastIndex) {
-                state.copy(isQuizFinished = true)
+                state.copy(
+                    isQuizFinished = true,
+                    elapsedGameMillis = nowMillis() - (gameStartedAtMillis ?: nowMillis())
+                )
             } else {
                 state.copy(
                     currentQuestionIndex = state.currentQuestionIndex + 1,
-                    selectedOptionIndex = null
+                    selectedOptionIndex = null,
+                    isTimeExpired = false,
+                    timeRemainingSeconds = 15
                 )
             }
         }
     }
 
     fun returnToLobby() {
+        stopQuestionTimer()
+        gameStartedAtMillis = null
         questionsJob?.cancel()
         questionsJob = null
         _uiState.update {
@@ -178,7 +253,11 @@ class QuizViewModel(
                 selectedOptionIndex = null,
                 correctAnswers = 0,
                 incorrectAnswers = 0,
-                isQuizFinished = false
+                isQuizFinished = false,
+                timeRemainingSeconds = 15,
+                isTimeExpired = false,
+                answerDurationsMillis = emptyList(),
+                elapsedGameMillis = 0
             )
         }
     }
@@ -191,6 +270,8 @@ class QuizViewModel(
     }
 
     companion object {
+        private const val QUESTION_LIMIT_MILLIS = 15_000L
+
         fun factory(repository: QuizDataSource) = viewModelFactory {
             initializer {
                 QuizViewModel(repository)

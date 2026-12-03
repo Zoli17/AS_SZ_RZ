@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.example.as_sz.ui.theme.AS_SZTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -30,6 +31,7 @@ class QuizQuestionScreenTest {
             AS_SZTheme {
                 QuizQuestionScreen(
                     state = QuizUiState(isLoadingQuestions = true),
+                    onQuestionDisplayed = {},
                     onSelectAnswer = {},
                     onNextQuestion = {},
                     onRetry = {},
@@ -50,6 +52,7 @@ class QuizQuestionScreenTest {
             AS_SZTheme {
                 QuizQuestionScreen(
                     state = QuizUiState(questionsError = "Skontroluj internet."),
+                    onQuestionDisplayed = {},
                     onSelectAnswer = {},
                     onNextQuestion = {},
                     onRetry = { retries++ },
@@ -71,6 +74,7 @@ class QuizQuestionScreenTest {
                     state = QuizUiState(
                         questions = listOf(question, question.copy(text = "Second question"))
                     ),
+                    onQuestionDisplayed = {},
                     onSelectAnswer = {},
                     onNextQuestion = {},
                     onRetry = {},
@@ -84,7 +88,7 @@ class QuizQuestionScreenTest {
         composeRule.onNodeWithText("1. 3").assertIsDisplayed()
         composeRule.onNodeWithText("2. 4").assertIsDisplayed()
         composeRule.onNodeWithText("3. 5").assertIsDisplayed()
-        composeRule.onNodeWithText("4. 7").assertIsDisplayed()
+        composeRule.onNodeWithText("4. 7").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Second question").assertDoesNotExist()
     }
 
@@ -133,6 +137,36 @@ class QuizQuestionScreenTest {
         composeRule.onNodeWithText("1. 3").assertIsNotEnabled()
         composeRule.onNodeWithText("2. 4").assertIsNotEnabled()
         composeRule.onNodeWithText("Správne: 0, nesprávne: 1").assertIsDisplayed()
+    }
+
+    @Test
+    fun expiredQuestionShowsFeedbackAndAllowsFinishing() {
+        composeRule.setContent {
+            AS_SZTheme {
+                QuizQuestionScreen(
+                    state = QuizUiState(
+                        questions = listOf(question),
+                        timeRemainingSeconds = 0,
+                        isTimeExpired = true,
+                        incorrectAnswers = 1,
+                        answerDurationsMillis = listOf(15_000L)
+                    ),
+                    onQuestionDisplayed = {},
+                    onSelectAnswer = {},
+                    onNextQuestion = {},
+                    onRetry = {},
+                    onReturnToLobby = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("Zostávajúci čas: 0 s").assertIsDisplayed()
+        composeRule.onNodeWithText("1. 3").assertIsNotEnabled()
+        composeRule.onNodeWithText("2. 4").assertIsNotEnabled()
+        composeRule.onNodeWithText("Správna odpoveď").assertIsDisplayed()
+        composeRule.onNodeWithText("Tvoja odpoveď").assertDoesNotExist()
+        composeRule.onNodeWithText("Čas vypršal. Otázka sa počíta ako nesprávna.")
+            .performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Dokončiť kvíz").assertIsDisplayed()
     }
 
     private fun modelWithQuestions(questions: List<QuizQuestion>) = QuizViewModel(
