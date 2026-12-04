@@ -699,6 +699,149 @@ class QuizViewModelTest {
         model.returnToLobby()
     }
 
+    @Test
+    fun finishedClassicQuizSavesCompleteAnswerSnapshotOnlyOnce() = runTest {
+        val saved = mutableListOf<CompletedQuiz>()
+        val history = object : QuizHistoryDataSource {
+            override suspend fun saveQuiz(quiz: CompletedQuiz): String {
+                saved += quiz
+                return quiz.id
+            }
+        }
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question) }, history) { testScheduler.currentTime }
+        model.startQuiz(config.copy(gameMode = "classic"))
+        runCurrent()
+        model.onQuestionDisplayed()
+        runCurrent()
+        advanceTimeBy(2_345)
+        model.selectAnswer(1)
+        assertTrue(saved.isEmpty())
+        model.nextQuestion()
+        model.nextQuestion()
+        assertTrue(model.uiState.value.isSavingResult)
+        runCurrent()
+        model.retrySaveResult()
+        runCurrent()
+
+        assertEquals(1, saved.size)
+        val snapshot = saved.single()
+        assertEquals("General Knowledge", snapshot.categoryName)
+        assertEquals(config.copy(gameMode = "classic"), snapshot.config)
+        assertEquals(question, snapshot.answers.single().question)
+        assertEquals(1, snapshot.answers.single().selectedOptionIndex)
+        assertTrue(snapshot.answers.single().isCorrect)
+        assertEquals(2_345L, snapshot.answers.single().durationMillis)
+        assertEquals(2_345L, snapshot.durationMillis)
+        assertEquals(snapshot.id, model.uiState.value.savedResultId)
+        assertFalse(model.uiState.value.isSavingResult)
+    }
+
+    @Test
+    fun timedOutMarathonSavesOnlyAskedQuestionAndNullSelection() = runTest {
+        val saved = mutableListOf<CompletedQuiz>()
+        val history = object : QuizHistoryDataSource {
+            override suspend fun saveQuiz(quiz: CompletedQuiz): String {
+                saved += quiz
+                return quiz.id
+            }
+        }
+        val model = QuizViewModel(FakeQuizDataSource { marathonQuestions(0) }, history) { testScheduler.currentTime }
+        model.startQuiz(config)
+        runCurrent()
+        model.onQuestionDisplayed()
+        runCurrent()
+        advanceTimeBy(15_000)
+        runCurrent()
+        assertEquals(1, saved.size)
+        assertEquals(1, saved.single().answers.size)
+        val answer = saved.single().answers.single()
+        assertTrue(answer.timedOut)
+        assertNull(answer.selectedOptionIndex)
+        assertFalse(answer.isCorrect)
+        assertEquals(15_000L, answer.durationMillis)
+    }
+
+    @Test
+    fun failedSaveCanRetryWithSameIdAndUnchangedSnapshot() = runTest {
+        val attempts = mutableListOf<CompletedQuiz>()
+        val history = object : QuizHistoryDataSource {
+            override suspend fun saveQuiz(quiz: CompletedQuiz): String {
+                attempts += quiz
+                if (attempts.size == 1) throw IOException("disk unavailable")
+                return quiz.id
+            }
+        }
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question) }, history) { testScheduler.currentTime }
+        model.startQuiz(config.copy(gameMode = "classic"))
+        runCurrent()
+        model.onQuestionDisplayed()
+        model.selectAnswer(1)
+        model.nextQuestion()
+        runCurrent()
+        assertEquals("Výsledok sa nepodarilo uložiť.", model.uiState.value.resultSaveError)
+        assertNull(model.uiState.value.savedResultId)
+        model.retrySaveResult()
+        model.retrySaveResult()
+        runCurrent()
+        assertEquals(2, attempts.size)
+        assertEquals(attempts[0], attempts[1])
+        assertEquals(attempts[0].id, model.uiState.value.savedResultId)
+        assertNull(model.uiState.value.resultSaveError)
+        assertEquals(1, model.uiState.value.correctAnswers)
+    }
+
+    @Test
+    fun leavingUnfinishedQuizDoesNotStoreAResult() = runTest {
+        var saves = 0
+        val history = object : QuizHistoryDataSource {
+            override suspend fun saveQuiz(quiz: CompletedQuiz): String {
+                saves++
+                return quiz.id
+            }
+        }
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question, question) }, history) { testScheduler.currentTime }
+        model.startQuiz(config.copy(gameMode = "classic"))
+        runCurrent()
+        model.onQuestionDisplayed()
+        model.selectAnswer(1)
+        model.returnToLobby()
+        model.retrySaveResult()
+        runCurrent()
+        assertEquals(0, saves)
+    }
+
+    @Test
+    fun oldSaveCompletesWithoutChangingNewGameState() = runTest {
+        val stored = CompletableDeferred<Unit>()
+        var saves = 0
+        val history = object : QuizHistoryDataSource {
+            override suspend fun saveQuiz(quiz: CompletedQuiz): String {
+                saves++
+                stored.await()
+                return quiz.id
+            }
+        }
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question) }, history) { testScheduler.currentTime }
+        model.startQuiz(config.copy(gameMode = "classic"))
+        runCurrent()
+        model.onQuestionDisplayed()
+        model.selectAnswer(1)
+        model.nextQuestion()
+        runCurrent()
+        assertTrue(model.uiState.value.isSavingResult)
+        model.returnToLobby()
+        model.startQuiz(config)
+        runCurrent()
+        stored.complete(Unit)
+        runCurrent()
+        assertEquals(1, saves)
+        assertNull(model.uiState.value.savedResultId)
+        assertNull(model.uiState.value.resultSaveError)
+        assertFalse(model.uiState.value.isSavingResult)
+        assertFalse(model.uiState.value.isQuizFinished)
+        assertTrue(model.uiState.value.recordedAnswers.isEmpty())
+    }
+
     private fun marathonQuestions(start: Int) = (start until start + 50).map {
         question.copy(text = "Marathon question $it")
     }

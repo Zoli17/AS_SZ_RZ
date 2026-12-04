@@ -6,6 +6,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.google.gson.JsonParseException
 import java.io.IOException
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -31,17 +33,24 @@ data class QuizUiState(
     val isQuizFinished: Boolean = false,
     val timeRemainingSeconds: Int = 15,
     val isTimeExpired: Boolean = false,
-    val answerDurationsMillis: List<Long> = emptyList(),
+    val recordedAnswers: List<QuizAnswerRecord> = emptyList(),
     val elapsedGameMillis: Long = 0,
     val isLoadingMoreQuestions: Boolean = false,
-    val moreQuestionsError: String? = null
+    val moreQuestionsError: String? = null,
+    val isSavingResult: Boolean = false,
+    val savedResultId: String? = null,
+    val resultSaveError: String? = null
 ) {
     val hasAnswered: Boolean
         get() = selectedOptionIndex != null || isTimeExpired
+
+    val answerDurationsMillis: List<Long>
+        get() = recordedAnswers.map { it.durationMillis }
 }
 
 class QuizViewModel(
     private val repository: QuizDataSource,
+    private val historyRepository: QuizHistoryDataSource? = null,
     private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000 }
 ) : ViewModel() {
 
@@ -54,6 +63,7 @@ class QuizViewModel(
     private var gameStartedAtMillis: Long? = null
     private var moreQuestionsJob: Job? = null
     private var lastQuestionsRequestAtMillis: Long? = null
+    private var pendingResult: CompletedQuiz? = null
 
     private fun stopQuestionTimer() {
         questionTimerJob?.cancel()
@@ -109,6 +119,7 @@ class QuizViewModel(
         moreQuestionsJob?.cancel()
         moreQuestionsJob = null
         gameStartedAtMillis = null
+        pendingResult = null
         _uiState.update {
             it.copy(
                 config = config,
@@ -122,10 +133,13 @@ class QuizViewModel(
                 isQuizFinished = false,
                 timeRemainingSeconds = 15,
                 isTimeExpired = false,
-                answerDurationsMillis = emptyList(),
+                recordedAnswers = emptyList(),
                 elapsedGameMillis = 0,
                 isLoadingMoreQuestions = false,
-                moreQuestionsError = null
+                moreQuestionsError = null,
+                isSavingResult = false,
+                savedResultId = null,
+                resultSaveError = null
             )
         }
 
@@ -274,13 +288,19 @@ class QuizViewModel(
                 timeRemainingSeconds = ((QUESTION_LIMIT_MILLIS - duration + 999) / 1_000).toInt(),
                 correctAnswers = it.correctAnswers + if (isCorrect) 1 else 0,
                 incorrectAnswers = it.incorrectAnswers + if (isCorrect) 0 else 1,
-                answerDurationsMillis = it.answerDurationsMillis + duration,
+                recordedAnswers = it.recordedAnswers + QuizAnswerRecord(
+                    question = question,
+                    selectedOptionIndex = if (expired) null else optionIndex,
+                    timedOut = expired,
+                    durationMillis = duration
+                ),
                 elapsedGameMillis = now - (gameStartedAtMillis ?: now),
                 isQuizFinished = finishMarathon,
                 isLoadingMoreQuestions = if (finishMarathon) false else it.isLoadingMoreQuestions,
                 moreQuestionsError = if (finishMarathon) null else it.moreQuestionsError
             )
         }
+        if (finishMarathon) saveFinishedQuiz()
     }
 
     fun nextQuestion() {
@@ -322,6 +342,46 @@ class QuizViewModel(
                 )
             }
         }
+        if (_uiState.value.isQuizFinished) saveFinishedQuiz()
+    }
+
+    fun retrySaveResult() {
+        saveFinishedQuiz()
+    }
+
+    private fun saveFinishedQuiz() {
+        val history = historyRepository ?: return
+        val state = _uiState.value
+        val config = state.config ?: return
+        if (!state.isQuizFinished || state.isSavingResult || state.savedResultId != null) return
+
+        val result = pendingResult ?: CompletedQuiz(
+            id = UUID.randomUUID().toString(),
+            finishedAtMillis = System.currentTimeMillis(),
+            config = config,
+            categoryName = if (config.categoryId == null) "Všetky kategórie"
+                else state.categories.find { it.id == config.categoryId }?.name
+                    ?: state.recordedAnswers.firstOrNull()?.question?.category.orEmpty(),
+            durationMillis = state.elapsedGameMillis,
+            answers = state.recordedAnswers
+        ).also { pendingResult = it }
+
+        _uiState.update { it.copy(isSavingResult = true, resultSaveError = null) }
+        viewModelScope.launch {
+            try {
+                val id = history.saveQuiz(result)
+                if (pendingResult === result) {
+                    _uiState.update { it.copy(isSavingResult = false, savedResultId = id) }
+                }
+            } catch (exception: Exception) {
+                if (exception is CancellationException) throw exception
+                if (pendingResult === result) {
+                    _uiState.update {
+                        it.copy(isSavingResult = false, resultSaveError = "Výsledok sa nepodarilo uložiť.")
+                    }
+                }
+            }
+        }
     }
 
     fun returnToLobby() {
@@ -329,6 +389,7 @@ class QuizViewModel(
         moreQuestionsJob?.cancel()
         moreQuestionsJob = null
         gameStartedAtMillis = null
+        pendingResult = null
         questionsJob?.cancel()
         questionsJob = null
         _uiState.update {
@@ -344,10 +405,13 @@ class QuizViewModel(
                 isQuizFinished = false,
                 timeRemainingSeconds = 15,
                 isTimeExpired = false,
-                answerDurationsMillis = emptyList(),
+                recordedAnswers = emptyList(),
                 elapsedGameMillis = 0,
                 isLoadingMoreQuestions = false,
-                moreQuestionsError = null
+                moreQuestionsError = null,
+                isSavingResult = false,
+                savedResultId = null,
+                resultSaveError = null
             )
         }
     }
@@ -364,9 +428,9 @@ class QuizViewModel(
         private const val PREFETCH_THRESHOLD = 10
         private const val REQUEST_INTERVAL_MILLIS = 5_000L
 
-        fun factory(repository: QuizDataSource) = viewModelFactory {
+        fun factory(repository: QuizDataSource, history: QuizHistoryDataSource) = viewModelFactory {
             initializer {
-                QuizViewModel(repository)
+                QuizViewModel(repository, history)
             }
         }
     }

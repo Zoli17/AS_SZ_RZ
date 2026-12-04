@@ -31,6 +31,7 @@ fun QuizQuestionScreen(
     onNextQuestion: () -> Unit,
     onRetry: () -> Unit,
     onRetryMoreQuestions: () -> Unit,
+    onRetrySaveResult: () -> Unit,
     onReturnToLobby: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -87,6 +88,14 @@ fun QuizQuestionScreen(
                         Text("Správne: ${state.correctAnswers}")
                         Text("Nesprávne: ${state.incorrectAnswers}")
                         Text("Trvanie hry: ${state.elapsedGameMillis / 1_000} s")
+                        when {
+                            state.isSavingResult -> Text("Ukladám výsledok…")
+                            state.savedResultId != null -> Text("Výsledok je uložený.")
+                            state.resultSaveError != null -> {
+                                Text(state.resultSaveError, color = MaterialTheme.colorScheme.error)
+                                Button(onClick = onRetrySaveResult) { Text("Uložiť výsledok znova") }
+                            }
+                        }
                     }
                 }
 

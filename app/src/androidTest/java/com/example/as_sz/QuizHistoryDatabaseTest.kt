@@ -1,0 +1,116 @@
+package com.example.as_sz
+
+import android.content.Context
+import android.database.sqlite.SQLiteConstraintException
+import androidx.room.Room
+import androidx.test.platform.app.InstrumentationRegistry
+import java.util.UUID
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class QuizHistoryDatabaseTest {
+    private lateinit var context: Context
+    private lateinit var database: QuizHistoryDatabase
+    private val temporaryFiles = mutableListOf<String>()
+
+    @Before
+    fun setUp() {
+        context = InstrumentationRegistry.getInstrumentation().targetContext
+        database = Room.inMemoryDatabaseBuilder(context, QuizHistoryDatabase::class.java).build()
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+        temporaryFiles.forEach { context.deleteDatabase(it) }
+    }
+
+    @Test
+    fun resultAndAnswersRoundTripWithOrderTimesAndSpecialCharacters() = runTest {
+        val repository = QuizHistoryRepository(database.quizHistoryDao())
+        val quiz = sampleQuiz()
+        repository.saveQuiz(quiz)
+        val loaded = repository.getQuiz(quiz.id)!!
+        assertEquals(2, loaded.result.totalQuestions)
+        assertEquals(1, loaded.result.correctAnswers)
+        assertEquals(1, loaded.result.incorrectAnswers)
+        assertEquals(20_000L, loaded.result.durationMillis)
+        assertEquals(quiz.finishedAtMillis, loaded.result.finishedAtMillis)
+        assertEquals(quiz.config.categoryId, loaded.result.categoryId)
+        val answers = loaded.answers.sortedBy { it.position }
+        assertEquals(listOf(0, 1), answers.map { it.position })
+        assertEquals(quiz.answers[0].question.options, answers[0].options)
+        assertEquals(quiz.answers[0].question.text, answers[0].questionText)
+        assertEquals(2_500L, answers[0].durationMillis)
+        assertFalse(answers[0].timedOut)
+        assertEquals(1, answers[0].selectedOptionIndex)
+        assertNull(answers[1].selectedOptionIndex)
+        assertTrue(answers[1].timedOut)
+        assertTrue(answers.all { it.quizId == quiz.id })
+        assertEquals(1, repository.results.first().size)
+    }
+
+    @Test
+    fun repeatingSaveWithSameIdDoesNotDuplicateResultOrAnswers() = runTest {
+        val repository = QuizHistoryRepository(database.quizHistoryDao())
+        val quiz = sampleQuiz()
+        repository.saveQuiz(quiz)
+        repository.saveQuiz(quiz)
+        assertEquals(1, repository.results.first().size)
+        assertEquals(2, repository.getQuiz(quiz.id)!!.answers.size)
+    }
+
+    @Test
+    fun failedAnswerInsertRollsBackParentResult() = runTest {
+        val dao = database.quizHistoryDao()
+        val result = QuizResultEntity("rollback", 1L, null, "Any", "", "boolean", "classic", 1L, 1, 0, 1)
+        val orphan = QuizAnswerEntity(
+            quizId = "missing-parent", position = 0, category = "Any", difficulty = "easy",
+            questionType = "boolean", questionText = "Question", options = listOf("True", "False"),
+            selectedOptionIndex = null, correctOptionIndex = 0, durationMillis = 15_000L, timedOut = true
+        )
+        var failed = false
+        try {
+            dao.saveQuiz(result, listOf(orphan))
+        } catch (exception: SQLiteConstraintException) {
+            failed = true
+        }
+        assertTrue(failed)
+        assertNull(dao.getQuizWithAnswers("rollback"))
+        assertTrue(dao.observeResults().first().isEmpty())
+    }
+
+    @Test
+    fun savedQuizRemainsAfterDatabaseIsClosedAndReopened() = runTest {
+        database.close()
+        val fileName = "history-test-${UUID.randomUUID()}.db"
+        temporaryFiles += fileName
+        database = Room.databaseBuilder(context, QuizHistoryDatabase::class.java, fileName).build()
+        val quiz = sampleQuiz()
+        QuizHistoryRepository(database.quizHistoryDao()).saveQuiz(quiz)
+        database.close()
+        database = Room.databaseBuilder(context, QuizHistoryDatabase::class.java, fileName).build()
+        val loaded = QuizHistoryRepository(database.quizHistoryDao()).getQuiz(quiz.id)!!
+        assertEquals(quiz.id, loaded.result.id)
+        assertEquals(2, loaded.answers.size)
+    }
+
+    private fun sampleQuiz(): CompletedQuiz {
+        val question = QuizQuestion(
+            "General Knowledge", "easy", "multiple", "Kto povedal \"A & B\"?",
+            listOf("Čaj, káva", "A \"quote\"", "🙂", "Nový\nriadok"), 1
+        )
+        return CompletedQuiz(
+            "test-result", 1_791_000_000_000L, QuizConfig(9, "easy", "multiple", "classic"),
+            "General Knowledge", 20_000L,
+            listOf(QuizAnswerRecord(question, 1, false, 2_500L), QuizAnswerRecord(question, null, true, 15_000L))
+        )
+    }
+}

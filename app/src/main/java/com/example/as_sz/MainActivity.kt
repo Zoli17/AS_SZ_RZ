@@ -57,7 +57,8 @@ class MainActivity : ComponentActivity() {
     }
     private val quizViewModel: QuizViewModel by viewModels {
         QuizViewModel.factory(
-            QuizRepository(TriviaNetwork.api)
+            QuizRepository(TriviaNetwork.api),
+            QuizHistoryRepository(QuizHistoryDatabase.getInstance(applicationContext).quizHistoryDao())
         )
     }
 
@@ -353,6 +354,7 @@ fun QuizScreen(
             onNextQuestion = viewModel::nextQuestion,
             onRetry = viewModel::retryQuestions,
             onRetryMoreQuestions = viewModel::retryMoreQuestions,
+            onRetrySaveResult = viewModel::retrySaveResult,
             onReturnToLobby = viewModel::returnToLobby,
             modifier = modifier
         )

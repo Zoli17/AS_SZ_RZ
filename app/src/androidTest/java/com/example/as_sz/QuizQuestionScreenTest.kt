@@ -1,5 +1,7 @@
 package com.example.as_sz
 
+import androidx.room.Room
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -7,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.example.as_sz.ui.theme.AS_SZTheme
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -35,6 +38,7 @@ class QuizQuestionScreenTest {
                     onSelectAnswer = {},
                     onNextQuestion = {},
                     onRetryMoreQuestions = {},
+                    onRetrySaveResult = {},
                     onRetry = {},
                     onReturnToLobby = { returned = true }
                 )
@@ -57,6 +61,7 @@ class QuizQuestionScreenTest {
                     onSelectAnswer = {},
                     onNextQuestion = {},
                     onRetryMoreQuestions = {},
+                    onRetrySaveResult = {},
                     onRetry = { retries++ },
                     onReturnToLobby = {}
                 )
@@ -80,6 +85,7 @@ class QuizQuestionScreenTest {
                     onSelectAnswer = {},
                     onNextQuestion = {},
                     onRetryMoreQuestions = {},
+                    onRetrySaveResult = {},
                     onRetry = {},
                     onReturnToLobby = {}
                 )
@@ -152,12 +158,13 @@ class QuizQuestionScreenTest {
                         timeRemainingSeconds = 0,
                         isTimeExpired = true,
                         incorrectAnswers = 1,
-                        answerDurationsMillis = listOf(15_000L)
+                        recordedAnswers = listOf(QuizAnswerRecord(question, null, true, 15_000L))
                     ),
                     onQuestionDisplayed = {},
                     onSelectAnswer = {},
                     onNextQuestion = {},
                     onRetryMoreQuestions = {},
+                    onRetrySaveResult = {},
                     onRetry = {},
                     onReturnToLobby = {}
                 )
@@ -203,6 +210,7 @@ class QuizQuestionScreenTest {
                     onQuestionDisplayed = {},
                     onSelectAnswer = {},
                     onNextQuestion = {},
+                    onRetrySaveResult = {},
                     onRetry = {},
                     onRetryMoreQuestions = {},
                     onReturnToLobby = {}
@@ -231,6 +239,7 @@ class QuizQuestionScreenTest {
                     onQuestionDisplayed = {},
                     onSelectAnswer = {},
                     onNextQuestion = {},
+                    onRetrySaveResult = {},
                     onRetry = {},
                     onRetryMoreQuestions = { retries++ },
                     onReturnToLobby = {}
@@ -241,6 +250,57 @@ class QuizQuestionScreenTest {
         composeRule.onNodeWithText("Načítať ďalšie otázky znova").performClick()
         composeRule.runOnIdle { assertEquals(1, retries) }
         composeRule.onNodeWithText("Kvíz dokončený").assertDoesNotExist()
+    }
+
+    @Test
+    fun finishingQuizShowsSavedStateAndStoresAnswersInRoom() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, QuizHistoryDatabase::class.java).build()
+        try {
+            val history = QuizHistoryRepository(database.quizHistoryDao())
+            val source = object : QuizDataSource {
+                override suspend fun getCategories() = listOf(TriviaCategory(9, "General Knowledge"))
+                override suspend fun getQuestions(config: QuizConfig) = listOf(question)
+            }
+            val model = QuizViewModel(source, history)
+            composeRule.setContent {
+                AS_SZTheme { QuizScreen(viewModel = model, onNavigateBack = {}) }
+            }
+            composeRule.onNodeWithText("Začať kvíz").performClick()
+            composeRule.onNodeWithText("2. 4").performScrollTo().performClick()
+            composeRule.onNodeWithText("Dokončiť kvíz").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000) { model.uiState.value.savedResultId != null }
+            composeRule.onNodeWithText("Výsledok je uložený.").assertIsDisplayed()
+            val result = runBlocking { history.getQuiz(model.uiState.value.savedResultId!!) }!!
+            assertEquals(1, result.result.totalQuestions)
+            assertEquals(1, result.result.correctAnswers)
+            assertEquals(question.options, result.answers.single().options)
+            assertEquals(1, result.answers.single().selectedOptionIndex)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun failedResultSaveOffersASeparateRetryButton() {
+        var retries = 0
+        composeRule.setContent {
+            AS_SZTheme {
+                QuizQuestionScreen(
+                    state = QuizUiState(isQuizFinished = true, resultSaveError = "Chyba ukladania."),
+                    onQuestionDisplayed = {},
+                    onSelectAnswer = {},
+                    onNextQuestion = {},
+                    onRetry = {},
+                    onRetryMoreQuestions = {},
+                    onRetrySaveResult = { retries++ },
+                    onReturnToLobby = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("Chyba ukladania.").assertIsDisplayed()
+        composeRule.onNodeWithText("Uložiť výsledok znova").performClick()
+        composeRule.runOnIdle { assertEquals(1, retries) }
     }
 
     private fun modelWithQuestions(questions: List<QuizQuestion>) = QuizViewModel(

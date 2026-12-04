@@ -1,0 +1,41 @@
+package com.example.as_sz
+
+class QuizHistoryRepository(private val dao: QuizHistoryDao) : QuizHistoryDataSource {
+    val results = dao.observeResults()
+
+    suspend fun getQuiz(id: String): QuizWithAnswers? = dao.getQuizWithAnswers(id)
+
+    override suspend fun saveQuiz(quiz: CompletedQuiz): String {
+        val correctCount = quiz.answers.count { it.isCorrect }
+        val result = QuizResultEntity(
+            id = quiz.id,
+            finishedAtMillis = quiz.finishedAtMillis,
+            categoryId = quiz.config.categoryId,
+            categoryName = quiz.categoryName,
+            difficulty = quiz.config.difficulty,
+            questionType = quiz.config.questionType,
+            gameMode = quiz.config.gameMode,
+            durationMillis = quiz.durationMillis,
+            totalQuestions = quiz.answers.size,
+            correctAnswers = correctCount,
+            incorrectAnswers = quiz.answers.size - correctCount
+        )
+        val answers = quiz.answers.mapIndexed { index, answer ->
+            QuizAnswerEntity(
+                quizId = quiz.id,
+                position = index,
+                category = answer.question.category,
+                difficulty = answer.question.difficulty,
+                questionType = answer.question.type,
+                questionText = answer.question.text,
+                options = answer.question.options,
+                selectedOptionIndex = answer.selectedOptionIndex,
+                correctOptionIndex = answer.question.correctOptionIndex,
+                durationMillis = answer.durationMillis,
+                timedOut = answer.timedOut
+            )
+        }
+        dao.saveQuiz(result, answers)
+        return quiz.id
+    }
+}
