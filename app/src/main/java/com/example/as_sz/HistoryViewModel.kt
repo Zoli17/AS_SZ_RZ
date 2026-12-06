@@ -19,6 +19,7 @@ class HistoryViewModel(private val repository: QuizHistoryReader) : ViewModel() 
 
     private var resultsJob: Job? = null
     private var categoriesJob: Job? = null
+    private var detailJob: Job? = null
 
     init {
         loadCategories()
@@ -40,6 +41,47 @@ class HistoryViewModel(private val repository: QuizHistoryReader) : ViewModel() 
     fun retry() {
         loadCategories()
         loadResults()
+    }
+
+    fun openQuiz(id: String) {
+        val state = _uiState.value
+        if (state.selectedQuizId == id && (state.isLoadingDetail || state.detail != null)) return
+        detailJob?.cancel()
+        _uiState.update {
+            it.copy(selectedQuizId = id, detail = null, isLoadingDetail = true, detailError = null)
+        }
+        detailJob = viewModelScope.launch {
+            try {
+                val detail = repository.getQuiz(id)
+                currentCoroutineContext().ensureActive()
+                _uiState.update {
+                    it.copy(
+                        detail = detail,
+                        isLoadingDetail = false,
+                        detailError = if (detail == null) "Táto hra už nie je v histórii." else null
+                    )
+                }
+            } catch (exception: Exception) {
+                if (exception is CancellationException) throw exception
+                currentCoroutineContext().ensureActive()
+                _uiState.update {
+                    it.copy(isLoadingDetail = false, detailError = "Detail hry sa nepodarilo načítať.")
+                }
+            }
+        }
+    }
+
+    fun retryDetail() {
+        val id = _uiState.value.selectedQuizId ?: return
+        openQuiz(id)
+    }
+
+    fun closeQuiz() {
+        detailJob?.cancel()
+        detailJob = null
+        _uiState.update {
+            it.copy(selectedQuizId = null, detail = null, isLoadingDetail = false, detailError = null)
+        }
     }
 
     private fun loadResults() {

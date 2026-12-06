@@ -139,6 +139,23 @@ class QuizHistoryDatabaseTest {
             .first().map { it.id })
     }
 
+    @Test
+    fun detailReturnsAnswersInTheirOriginalQuestionOrder() = runTest {
+        val dao = database.quizHistoryDao()
+        val result = QuizResultEntity("ordered", 100L, null, "Any", "", "boolean", "classic", 3_000L, 3, 3, 0)
+        val answers = listOf(2, 0, 1).map { position ->
+            QuizAnswerEntity(
+                quizId = "ordered", position = position, category = "Any", difficulty = "easy",
+                questionType = "boolean", questionText = "Question $position", options = listOf("True", "False"),
+                selectedOptionIndex = 0, correctOptionIndex = 0, durationMillis = 1_000L, timedOut = false
+            )
+        }
+        dao.saveQuiz(result, answers)
+        val detail = QuizHistoryRepository(dao).getQuiz("ordered")!!
+        assertEquals(listOf(0, 1, 2), detail.answers.map { it.position })
+        assertEquals(listOf("Question 0", "Question 1", "Question 2"), detail.answers.map { it.questionText })
+    }
+
     private fun sampleQuiz(): CompletedQuiz {
         val question = QuizQuestion(
             "General Knowledge", "easy", "multiple", "Kto povedal \"A & B\"?",

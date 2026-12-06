@@ -81,7 +81,7 @@ class HistoryScreenTest {
                 repository.saveQuiz(sampleQuiz("history", "History", correctCount = 2))
             }
             composeRule.waitUntil(timeoutMillis = 5_000) { model.uiState.value.results.size == 2 }
-            composeRule.onNode(hasText("Science") and hasClickAction())
+            composeRule.onAllNodes(hasText("Science") and hasClickAction())[0]
                 .performScrollTo().performClick()
             composeRule.waitUntil(timeoutMillis = 5_000) {
                 !model.uiState.value.isLoading && model.uiState.value.results.map { it.id } == listOf("science")
@@ -97,6 +97,7 @@ class HistoryScreenTest {
     fun bottomNavigationOpensHistoryTab() {
         val profile = UserProfile(name = "Peter", avatarId = 0)
         val reader = object : QuizHistoryReader {
+            override suspend fun getQuiz(id: String): QuizWithAnswers? = null
             override fun observeCategories() = MutableStateFlow<List<String>>(emptyList())
             override fun observeResults(filters: HistoryFilters) =
                 MutableStateFlow<List<QuizResultEntity>>(emptyList())

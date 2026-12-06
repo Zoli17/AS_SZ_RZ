@@ -8,7 +8,10 @@ class QuizHistoryRepository(private val dao: QuizHistoryDao) : QuizHistoryDataSo
 
     override fun observeCategories() = dao.observeCategories()
 
-    suspend fun getQuiz(id: String): QuizWithAnswers? = dao.getQuizWithAnswers(id)
+    override suspend fun getQuiz(id: String): QuizWithAnswers? =
+        dao.getQuizWithAnswers(id)?.let { quiz ->
+            quiz.copy(answers = quiz.answers.sortedBy { it.position })
+        }
 
     override suspend fun saveQuiz(quiz: CompletedQuiz): String {
         val correctCount = quiz.answers.count { it.isCorrect }
