@@ -1,7 +1,12 @@
 package com.example.as_sz
 
-class QuizHistoryRepository(private val dao: QuizHistoryDao) : QuizHistoryDataSource {
+class QuizHistoryRepository(private val dao: QuizHistoryDao) : QuizHistoryDataSource, QuizHistoryReader {
     val results = dao.observeResults()
+
+    override fun observeResults(filters: HistoryFilters) =
+        dao.observeResults(filters.categoryName, filters.sort.queryValue)
+
+    override fun observeCategories() = dao.observeCategories()
 
     suspend fun getQuiz(id: String): QuizWithAnswers? = dao.getQuizWithAnswers(id)
 

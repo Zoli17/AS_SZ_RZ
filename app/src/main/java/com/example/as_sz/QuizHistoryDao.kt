@@ -8,8 +8,21 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 abstract class QuizHistoryDao {
-    @Query("SELECT * FROM quiz_results ORDER BY finishedAtMillis DESC, id DESC")
-    abstract fun observeResults(): Flow<List<QuizResultEntity>>
+    @Query("""
+        SELECT * FROM quiz_results
+        WHERE (:categoryName IS NULL OR categoryName = :categoryName)
+        ORDER BY
+            CASE WHEN :sortOrder = 'score' THEN correctAnswers END DESC,
+            CASE WHEN :sortOrder = 'time' THEN durationMillis END ASC,
+            finishedAtMillis DESC, id DESC
+    """)
+    abstract fun observeResults(
+        categoryName: String? = null,
+        sortOrder: String = "newest"
+    ): Flow<List<QuizResultEntity>>
+
+    @Query("SELECT DISTINCT categoryName FROM quiz_results ORDER BY categoryName COLLATE NOCASE")
+    abstract fun observeCategories(): Flow<List<String>>
 
     @Transaction
     @Query("SELECT * FROM quiz_results WHERE id = :id")

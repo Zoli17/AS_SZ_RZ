@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -50,6 +51,10 @@ import androidx.compose.material3.FilterChip
 
 class MainActivity : ComponentActivity() {
 
+    private val historyRepository by lazy {
+        QuizHistoryRepository(QuizHistoryDatabase.getInstance(applicationContext).quizHistoryDao())
+    }
+
     private val profileViewModel: ProfileViewModel by viewModels {
         ProfileViewModel.factory(
             ProfileRepository(applicationContext)
@@ -58,8 +63,11 @@ class MainActivity : ComponentActivity() {
     private val quizViewModel: QuizViewModel by viewModels {
         QuizViewModel.factory(
             QuizRepository(TriviaNetwork.api),
-            QuizHistoryRepository(QuizHistoryDatabase.getInstance(applicationContext).quizHistoryDao())
+            historyRepository
         )
+    }
+    private val historyViewModel: HistoryViewModel by viewModels {
+        HistoryViewModel.factory(historyRepository)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -106,7 +114,8 @@ class MainActivity : ComponentActivity() {
                             state = state,
                             profile = profile,
                             onSaveProfile = profileViewModel::saveProfile,
-                            quizViewModel = quizViewModel
+                            quizViewModel = quizViewModel,
+                            historyViewModel = historyViewModel
                         )
                     }
                 }
@@ -119,6 +128,7 @@ object Destns {
     const val PROFIL = "profil"
     const val HOME = "home"
     const val QUIZ = "quiz"
+    const val HISTORY = "history"
 }
 
 @Composable
@@ -127,6 +137,7 @@ fun BottomNavigation(
     profile: UserProfile,
     onSaveProfile: (String, Int) -> Unit,
     quizViewModel: QuizViewModel,
+    historyViewModel: HistoryViewModel,
     modifier: Modifier = Modifier
 ) {
     //riadi prechadzanie medzi obrazovkami
@@ -139,6 +150,7 @@ fun BottomNavigation(
     val tabs = listOf(
         Triple(Destns.HOME, "Domov", Icons.Default.Home),
         Triple(Destns.QUIZ, "Kvíz", Icons.Default.Create),
+        Triple(Destns.HISTORY, "História", Icons.AutoMirrored.Filled.List),
         Triple(Destns.PROFIL, "Profil", Icons.Default.AccountCircle)
     )
 
@@ -185,6 +197,10 @@ fun BottomNavigation(
                         }
                     }
                 )
+            }
+
+            composable(Destns.HISTORY) {
+                HistoryScreen(viewModel = historyViewModel)
             }
 
             composable(Destns.PROFIL) {

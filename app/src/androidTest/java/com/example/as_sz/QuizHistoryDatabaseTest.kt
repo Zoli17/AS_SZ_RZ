@@ -102,6 +102,43 @@ class QuizHistoryDatabaseTest {
         assertEquals(2, loaded.answers.size)
     }
 
+    @Test
+    fun historyQueryFiltersAndSortsByScoreTimeAndDate() = runTest {
+        val repository = QuizHistoryRepository(database.quizHistoryDao())
+        val sample = sampleQuiz()
+        repository.saveQuiz(sample.copy(id = "older-high", finishedAtMillis = 100L,
+            categoryName = "Science", durationMillis = 9_000L,
+            answers = List(3) { sample.answers[0] }))
+        repository.saveQuiz(sample.copy(id = "new-fast", finishedAtMillis = 300L,
+            categoryName = "Science", durationMillis = 2_000L,
+            answers = listOf(sample.answers[0])))
+        repository.saveQuiz(sample.copy(id = "middle", finishedAtMillis = 200L,
+            categoryName = "History", durationMillis = 1_000L))
+
+        assertEquals(listOf("new-fast", "middle", "older-high"),
+            repository.observeResults(HistoryFilters()).first().map { it.id })
+        assertEquals(listOf("older-high", "new-fast", "middle"),
+            repository.observeResults(HistoryFilters(sort = HistorySort.BEST_SCORE)).first().map { it.id })
+        assertEquals(listOf("middle", "new-fast", "older-high"),
+            repository.observeResults(HistoryFilters(sort = HistorySort.FASTEST)).first().map { it.id })
+        assertEquals(listOf("older-high", "new-fast"),
+            repository.observeResults(HistoryFilters("Science", HistorySort.BEST_SCORE)).first().map { it.id })
+        assertTrue(repository.observeResults(HistoryFilters("Missing")).first().isEmpty())
+        assertEquals(listOf("History", "Science"), repository.observeCategories().first())
+    }
+
+    @Test
+    fun gamesWithAnyCategoryCanBeFilteredSeparatelyFromAllGames() = runTest {
+        val repository = QuizHistoryRepository(database.quizHistoryDao())
+        val quiz = sampleQuiz()
+        repository.saveQuiz(quiz.copy(id = "any", config = quiz.config.copy(categoryId = null),
+            categoryName = "Všetky kategórie"))
+        repository.saveQuiz(quiz.copy(id = "specific"))
+        assertEquals(2, repository.observeResults(HistoryFilters()).first().size)
+        assertEquals(listOf("any"), repository.observeResults(HistoryFilters("Všetky kategórie"))
+            .first().map { it.id })
+    }
+
     private fun sampleQuiz(): CompletedQuiz {
         val question = QuizQuestion(
             "General Knowledge", "easy", "multiple", "Kto povedal \"A & B\"?",

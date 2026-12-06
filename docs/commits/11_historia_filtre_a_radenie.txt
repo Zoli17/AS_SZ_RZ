@@ -1,0 +1,277 @@
+AS_SZ - Krok 11: história hier, kategórie a radenie
+Spoločne vysvetlené a používateľom schválené na commit
+Stav dokumentu: 7. 12. 2026
+Základ: 17bf46a - Persist completed quizzes and answers with Room
+Navrhovaný názov: Add quiz history with category filters and sorting
+
+1. ČO PRIBÚDA PRE POUŽÍVATEĽA
+
+V dolnej navigácii je nová záložka História. Zobrazuje už uložené dokončené
+hry zo súboru Room. Funguje aj bez internetu. Po uložení novej hry sa
+zoznam automaticky aktualizuje cez Flow.
+
+Používateľ môže vybrať kategóriu a tri spôsoby radenia:
+- Najnovšie: najnovší dátum dokončenia ako prvý.
+- Najlepšie skóre: najväčší počet správnych odpovedí ako prvý.
+- Najkratší čas: najmenšie trvanie v milisekundách ako prvé.
+
+Pri rovnakom skóre alebo trvaní rozhodne novší dátum a následne ID.
+Skóre tu znamená počet správnych odpovedí, nie percentuálnu úspešnosť.
+Percentuálnu úspešnosť napriek tomu zobrazujeme aj v karte výsledku.
+
+Karta zobrazuje kategóriu, dátum a čas, režim, správne a nesprávne odpovede,
+úspešnosť, trvanie, náročnosť a typ otázok. Detail jednotlivých otázok
+po kliknutí pridáme v nasledujúcom kroku; karty teraz nie sú klikateľné.
+
+2. KTORÉ SÚBORY PREJDEME
+
+- HistoryModels.kt: povolené radenia, aktuálne filtre, stav obrazovky
+  a rozhranie čítania histórie.
+- QuizHistoryDao.kt: rozšírený SQL dotaz a zoznam uložených kategórií.
+- QuizHistoryRepository.kt: odovzdanie filtrov a čítacích Flow do DAO.
+- HistoryViewModel.kt: sledovanie histórie a kategórií, zmeny výberu, chyby.
+- HistoryScreen.kt: Compose obrazovka, filtre a karty výsledkov.
+- MainActivity.kt: spoločné Repository, nový ViewModel a navigačná položka.
+
+Testy pri učení preskočíme. Každý blok kódu v chate bude mať uvedený súbor.
+Schému tabuliek nemeníme: nepribudli stĺpce ani entity, preto databáza ostáva
+vo verzii 1 a exportovaná 1.json zostala nezmenená.
+
+3. POVOLENÉ RADENIA - HistoryModels.kt
+
+    enum class HistorySort(val label: String, val queryValue: String) {
+        NEWEST("Najnovšie", "newest"),
+        BEST_SCORE("Najlepšie skóre", "score"),
+        FASTEST("Najkratší čas", "time")
+    }
+
+enum class predstavuje konečný zoznam povolených hodnôt. Namiesto
+ľubovoľného Stringu má ViewModel konkrétnu hodnotu, napríklad HistorySort.FASTEST.
+label je text tlačidla pre používateľa. queryValue je hodnota parametra SQL.
+Každá položka enum má obe tieto vlastnosti.
+
+4. FILTRE A STAV - HistoryModels.kt
+
+    data class HistoryFilters(
+        val categoryName: String? = null,
+        val sort: HistorySort = HistorySort.NEWEST
+    )
+
+categoryName null znamená bez filtrovania kategórie. String znamená výber
+konkrétneho uloženého názvu kategórie. Predvolené radenie je od najnovšej hry.
+
+Pozor na rozdiel:
+- Všetky hry: filter null, zobrazí všetky uložené výsledky.
+- Všetky kategórie: názov uložený pri hre, ktorú hráč spustil bez výberu
+  konkrétnej kategórie. Je to jedna z možností filtrovania histórie.
+
+HistoryUiState uchováva results, categories, filters, isLoading, error
+a categoriesError. Prvá chyba sa týka výsledkov, druhá načítania kategórií.
+Oddelenie zabráni tomu, aby úspešné načítanie jednej časti skrylo chybu druhej.
+
+QuizHistoryReader opisuje dve čítacie funkcie:
+
+    fun observeResults(filters: HistoryFilters): Flow<List<QuizResultEntity>>
+    fun observeCategories(): Flow<List<String>>
+
+ViewModel používa rozhranie. Jeho skutočnou implementáciou je rovnaké
+QuizHistoryRepository, ktoré už poznáme z ukladania.
+
+5. FILTROVANIE V SQL - QuizHistoryDao.kt
+
+    SELECT * FROM quiz_results
+    WHERE (:categoryName IS NULL OR categoryName = :categoryName)
+
+categoryName je parameter funkcie observeResults. Ak je null, prvá časť
+podmienky je pravdivá a vyberieme všetky hry. Ak obsahuje názov, musí sa
+stĺpec categoryName zhodovať s týmto názvom. Room parameter bezpečne naviaže.
+
+Filter sa vykoná pri čítaní databázy, nie dodatočne v Composable.
+Kategórie berieme z uložených výsledkov; nepotrebujeme Open Trivia API.
+
+6. RADENIE V SQL - QuizHistoryDao.kt
+
+    ORDER BY
+        CASE WHEN :sortOrder = 'score' THEN correctAnswers END DESC,
+        CASE WHEN :sortOrder = 'time' THEN durationMillis END ASC,
+        finishedAtMillis DESC, id DESC
+
+CASE vyberie výraz podľa hodnoty parametra. Pri score rozhoduje počet
+správnych odpovedí zostupne. Pri time rozhoduje trvanie vzostupne.
+Pri newest nemá ani jeden z týchto CASE vybranú hodnotu, takže rozhoduje
+dátum. Ďalšie výrazy sú zároveň pravidlá pri zhode predchádzajúcich hodnôt.
+
+ASC znamená od najmenšieho a DESC od najväčšieho. Trvanie radíme podľa
+presnej uloženej hodnoty, hoci na obrazovke zobrazujeme celé sekundy.
+
+Pôvodné volanie dao.observeResults() stále funguje vďaka predvoleným
+parametrom categoryName = null a sortOrder = "newest".
+
+7. ZOZNAM KATEGÓRIÍ - QuizHistoryDao.kt
+
+    SELECT DISTINCT categoryName
+    FROM quiz_results
+    ORDER BY categoryName COLLATE NOCASE
+
+DISTINCT odstráni opakované názvy. Aj desať uložených hier Science preto
+vytvorí iba jednu voľbu Science. Zoradenie NOCASE pri porovnávaní bežných
+ASCII písmen nerozlišuje veľké a malé písmená. Nejde o slovenské jazykové
+radenie všetkých znakov s diakritikou.
+
+Funkcia vracia Flow<List<String>>, takže nová kategória pribudne do filtrov
+automaticky po uložení hry s týmto názvom.
+
+8. REPOSITORY - QuizHistoryRepository.kt
+
+Repository teraz implementuje aj QuizHistoryReader:
+
+    override fun observeResults(filters: HistoryFilters) =
+        dao.observeResults(filters.categoryName, filters.sort.queryValue)
+
+    override fun observeCategories() = dao.observeCategories()
+
+Rozdelí objekt filtrov na parametre DAO. Pôvodný zápis a getQuiz ostávajú
+zachované. Aj pôvodná vlastnosť results ďalej poskytuje všetky hry od najnovšej.
+
+9. VIEWMODEL A DVE SLEDOVANIA - HistoryViewModel.kt
+
+HistoryViewModel prijme QuizHistoryReader. Podobne ako ostatné ViewModely
+má súkromné MutableStateFlow a verejné uiState cez asStateFlow.
+
+resultsJob predstavuje úlohu sledovania výsledkov. categoriesJob predstavuje
+úlohu sledovania kategórií. V init zavoláme loadCategories a loadResults.
+
+Vo funkcii loadResults zrušíme staré resultsJob, odložíme aktuálny objekt
+filters a nastavíme načítavanie. Starý zoznam vyprázdnime, aby sa pod novým
+vybraným filtrom dočasne nezobrazovali výsledky predchádzajúceho filtra.
+
+    repository.observeResults(filters).collect { results ->
+        currentCoroutineContext().ensureActive()
+        _uiState.update { it.copy(results = results, isLoading = false) }
+    }
+
+collect prijíma nové zoznamy z Room. ensureActive zabraňuje zmene stavu
+už zrušenou úlohou. Nie je to jednorazové načítanie; sledovanie zostáva
+aktívne a reaguje na zmeny databázy.
+
+10. ZMENA FILTRA A RADENIA - HistoryViewModel.kt
+
+selectCategory(categoryName) najskôr overí, či sa výber zmenil. Ak nie,
+vráti sa bez nového sledovania. Inak vytvorí nové filters cez copy a zavolá
+loadResults. selectSort funguje rovnako pre radenie.
+
+    it.copy(filters = it.filters.copy(categoryName = categoryName))
+
+Vonkajšie copy vytvorí nový stav, vnútorné nový objekt filtrov. Ostatné
+vlastnosti filtrov zostanú zachované. Výber kategórie preto nemení radenie
+a výber radenia nemení kategóriu.
+
+Pri zmene filtra staré výsledkové sledovanie zrušíme, ale kategórie sledujeme
+ďalej. Nechceme, aby výber Science odstránil z ponuky ostatné kategórie.
+
+11. CHYBY A OPAKOVANIE - HistoryViewModel.kt
+
+Pri chybe čítania výsledkov vypneme isLoading a nastavíme error.
+Pri chybe kategórií nastavíme samostatné categoriesError.
+CancellationException znovu vyhodíme; zrušenie starého filtra nie je chyba.
+
+retry znovu spustí obe sledovania s aktuálnymi filtrami. Vybranú kategóriu
+ani radenie nevynuluje. Predchádzajúce úlohy sa zrušia, preto retry
+nevytvorí ďalšie paralelné sledovanie tej istej časti.
+
+viewModelScope úlohy zruší pri zániku ViewModelu. V rámci jednej Activity
+filtre zostávajú zachované aj pri prechádzaní záložiek. Po novom vytvorení
+ViewModelu napríklad po ukončení procesu sa použijú predvolené filtre.
+Samotné výsledky sú trvalo v Room a zostávajú uložené.
+
+12. OBRAZOVKA - HistoryScreen.kt
+
+HistoryScreen zbiera uiState cez collectAsStateWithLifecycle a odovzdáva
+stav a callbacky do HistoryContent. Rozdelenie necháva zobrazovaciu časť
+nezávislú od vytvárania ViewModelu.
+
+Kategórie sú FilterChip v horizontálne posúvateľnom Row. Prvá možnosť
+Všetky hry volá onSelectCategory(null), ostatné odovzdávajú názov.
+Ďalší Row prejde HistorySort.entries a zobrazí tri možnosti radenia.
+
+FilterChip používa selected podľa aktuálneho stavu. Kliknutie teda
+neprepisuje údaje v databáze; iba zmení požiadavku na jej čítanie.
+
+13. ZOZNAM A STAVY - HistoryScreen.kt
+
+LazyColumn zobrazuje načítavanie, chybu s opakovaním, prázdny zoznam alebo
+karty výsledkov. Prázdny zoznam nie je chyba: aplikácia môže byť práve
+nainštalovaná alebo žiadna hra nemusí zodpovedať vybranej kategórii.
+
+    items(state.results, key = { it.id }) { result ->
+        HistoryResultCard(result)
+    }
+
+ID je stabilný kľúč položky. Compose vie rozpoznať tú istú hru aj pri zmene
+poradia. LaunchedEffect(state.filters) posunie zoznam po zmene výberu na
+začiatok. Automatické pribudnutie hry pri rovnakých filtroch tento efekt
+znovu nespustí.
+
+14. FORMÁTOVANIE KARTY - HistoryScreen.kt
+
+finishedAtMillis prevedieme cez Instant a ZoneId.systemDefault na dátum
+v aktuálnom časovom pásme telefónu. DateTimeFormatter určuje zobrazenie
+deň, mesiac, rok, hodiny a minúty.
+
+Trvanie delíme na minúty a sekundy. Napríklad 125 000 ms zobrazíme ako 2:05.
+V databáze naďalej zostáva presná hodnota v milisekundách.
+Úspešnosť vypočítame correctAnswers * 100.0 / totalQuestions a zaokrúhlime.
+Pri nulovom počte otázok použijeme 0, aby sme nedelili nulou.
+
+Názvy režimu, náročnosti a typu otázok preložíme do používateľského textu.
+Karta teraz nemá onClick, preto neponúka ešte nepripravený detail.
+
+15. NAVIGÁCIA - MainActivity.kt
+
+HistoryRepository sa vytvára raz pomocou by lazy a používa ho herný aj
+nový HistoryViewModel. by lazy vytvorí objekt až pri prvom použití.
+Oba ViewModely pracujú s tým istým DAO a databázou.
+
+Destns má novú hodnotu HISTORY = "history". Do zoznamu záložiek pribudla
+História s ikonou zoznamu a do NavHost composable pre HistoryScreen.
+Ikona AutoMirrored sa môže zrkadliť podľa smeru písania jazyka.
+Pôvodné správanie navigácie, profilu a kvízu zostáva zachované.
+
+16. OVERENIE
+
+Overené 7. 12. 2026:
+- assembleDebug a assembleDebugAndroidTest: oba APK sa úspešne zostavili.
+- testDebugUnitTest: prešlo 6 nových testov HistoryViewModel aj pôvodných
+  35 testov QuizViewModel; žiadne zlyhania.
+- Na emulátore prešlo všetkých 6 testov QuizHistoryDatabaseTest, vrátane
+  nových kontrol radenia, kategórií a hier so všetkými kategóriami.
+- Na emulátore prešli všetky 4 testy HistoryScreenTest: stavy obrazovky,
+  callbacky filtrov, živé zobrazenie Room výsledkov a navigačná záložka.
+- Kontrolný súčet súboru profilu zostal pred a po aktualizácii aj testoch
+  rovnaký. Použili sme install -r bez odinštalovania.
+- Schéma 1.json zostala nezmenená a git diff --check nemá chyby whitespace.
+Testovacie dáta používajú vlastnú databázu v pamäti alebo dočasný súbor;
+neprepisujú používateľovu históriu. APK aktualizujeme cez install -r,
+bez odinštalovania aplikácie a mazania profilu.
+
+Manuálny scenár:
+1. Otvor História. Bez uložených hier má byť zrozumiteľný prázdny stav.
+2. Dokonči kvíz, počkaj na potvrdenie a vráť sa do histórie.
+3. Over novú kartu s údajmi výsledku.
+4. Vyber kategóriu a over, že výsledky patria vybranej kategórii.
+5. Prepni najlepšie skóre a najkratší čas a skontroluj poradie.
+6. Všetky hry opäť zobrazí celý zoznam bez zmeny vybraného radenia.
+7. Prepni záložky a vráť sa: výber zostane zachovaný v aktuálnom ViewModeli.
+8. Po zatvorení a spustení appky výsledky zostávajú uložené v Room.
+
+17. POSTUP V ZADANÍ A SCHVÁLENIE
+
+Pred týmto krokom približne 65 %, po pripravení približne 70 %.
+Prírastok predstavuje asi 5 percentuálnych bodov za čítanie histórie,
+filtrovanie, radenie a obrazovku. Ide o orientačný funkčný odhad, nie záruku
+bodového hodnotenia. Detail hry, gamifikácia a notifikácie ešte chýbajú.
+
+Nový kód sme prešli po malých blokoch s kontrolnými otázkami.
+Používateľ schválil commit 7. 12. 2026 a zvolil dátum 6. 12. 2026 doobeda.
+Zvolený čas autora aj committera je 10:18 +0100. Push nebol schválený.
+Commit kroku 10 má hash 17bf46a a ešte nebol pushnutý.
