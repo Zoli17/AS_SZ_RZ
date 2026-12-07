@@ -1,6 +1,7 @@
 package com.example.as_sz
 
 import androidx.room.Embedded
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -19,7 +20,8 @@ data class QuizResultEntity(
     val durationMillis: Long,
     val totalQuestions: Int,
     val correctAnswers: Int,
-    val incorrectAnswers: Int
+    val incorrectAnswers: Int,
+    @ColumnInfo(defaultValue = "0") val isMarathonRecord: Boolean = false
 )
 
 @Entity(

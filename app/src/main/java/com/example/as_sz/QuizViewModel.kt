@@ -39,7 +39,8 @@ data class QuizUiState(
     val moreQuestionsError: String? = null,
     val isSavingResult: Boolean = false,
     val savedResultId: String? = null,
-    val resultSaveError: String? = null
+    val resultSaveError: String? = null,
+    val isNewMarathonRecord: Boolean = false
 ) {
     val hasAnswered: Boolean
         get() = selectedOptionIndex != null || isTimeExpired
@@ -139,7 +140,8 @@ class QuizViewModel(
                 moreQuestionsError = null,
                 isSavingResult = false,
                 savedResultId = null,
-                resultSaveError = null
+                resultSaveError = null,
+                isNewMarathonRecord = false
             )
         }
 
@@ -369,9 +371,12 @@ class QuizViewModel(
         _uiState.update { it.copy(isSavingResult = true, resultSaveError = null) }
         viewModelScope.launch {
             try {
-                val id = history.saveQuiz(result)
+                val saved = history.saveQuiz(result)
                 if (pendingResult === result) {
-                    _uiState.update { it.copy(isSavingResult = false, savedResultId = id) }
+                    _uiState.update {
+                        it.copy(isSavingResult = false, savedResultId = saved.id,
+                            isNewMarathonRecord = saved.isNewMarathonRecord)
+                    }
                 }
             } catch (exception: Exception) {
                 if (exception is CancellationException) throw exception
@@ -411,7 +416,8 @@ class QuizViewModel(
                 moreQuestionsError = null,
                 isSavingResult = false,
                 savedResultId = null,
-                resultSaveError = null
+                resultSaveError = null,
+                isNewMarathonRecord = false
             )
         }
     }

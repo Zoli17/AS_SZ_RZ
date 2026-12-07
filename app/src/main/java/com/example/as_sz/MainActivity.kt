@@ -73,6 +73,9 @@ class MainActivity : ComponentActivity() {
     private val challengeViewModel: ChallengeViewModel by viewModels {
         ChallengeViewModel.factory(historyRepository)
     }
+    private val marathonRecordViewModel: MarathonRecordViewModel by viewModels {
+        MarathonRecordViewModel.factory(historyRepository)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -120,7 +123,8 @@ class MainActivity : ComponentActivity() {
                             onSaveProfile = profileViewModel::saveProfile,
                             quizViewModel = quizViewModel,
                             historyViewModel = historyViewModel,
-                            challengeViewModel = challengeViewModel
+                            challengeViewModel = challengeViewModel,
+                            marathonRecordViewModel = marathonRecordViewModel
                         )
                     }
                 }
@@ -144,6 +148,7 @@ fun BottomNavigation(
     quizViewModel: QuizViewModel,
     historyViewModel: HistoryViewModel,
     challengeViewModel: ChallengeViewModel,
+    marathonRecordViewModel: MarathonRecordViewModel,
     modifier: Modifier = Modifier
 ) {
     //riadi prechadzanie medzi obrazovkami
@@ -198,6 +203,7 @@ fun BottomNavigation(
                 HomeScreen(
                     profile = profile,
                     challengeViewModel = challengeViewModel,
+                    marathonRecordViewModel = marathonRecordViewModel,
                     onStartQuiz = {
                         navController.navigate(Destns.QUIZ) {
                             launchSingleTop = true
@@ -303,6 +309,7 @@ fun HomeScreen(
     profile: UserProfile,
     onStartQuiz: () -> Unit,
     challengeViewModel: ChallengeViewModel,
+    marathonRecordViewModel: MarathonRecordViewModel,
     modifier: Modifier = Modifier
 ) {
     val avatars = listOf("🙂", "😎", "🤓")
@@ -325,6 +332,7 @@ fun HomeScreen(
             Text("Spustiť kvíz")
         }
         ChallengeSection(challengeViewModel)
+        MarathonRecordSection(marathonRecordViewModel)
     }
 }
 

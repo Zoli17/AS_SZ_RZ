@@ -90,7 +90,13 @@ fun QuizQuestionScreen(
                         Text("Trvanie hry: ${state.elapsedGameMillis / 1_000} s")
                         when {
                             state.isSavingResult -> Text("Ukladám výsledok…")
-                            state.savedResultId != null -> Text("Výsledok je uložený.")
+                            state.savedResultId != null -> {
+                                Text("Výsledok je uložený.")
+                                if (state.isNewMarathonRecord) {
+                                    Text("Nový osobný rekord maratónu: ${state.correctAnswers}!",
+                                        color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
                             state.resultSaveError != null -> {
                                 Text(state.resultSaveError, color = MaterialTheme.colorScheme.error)
                                 Button(onClick = onRetrySaveResult) { Text("Uložiť výsledok znova") }

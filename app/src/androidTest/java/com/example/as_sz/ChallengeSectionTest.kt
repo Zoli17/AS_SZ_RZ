@@ -63,9 +63,11 @@ class ChallengeSectionTest {
             val repository = QuizHistoryRepository(database.quizHistoryDao())
             val instant = Instant.parse("2026-12-07T12:00:00Z")
             val model = ChallengeViewModel(repository, { instant }, { ZoneId.of("UTC") })
+            val recordModel = MarathonRecordViewModel(repository)
             composeRule.setContent {
                 AS_SZTheme {
-                    HomeScreen(UserProfile("Peter", 0), onStartQuiz = {}, challengeViewModel = model)
+                    HomeScreen(UserProfile("Peter", 0), onStartQuiz = {}, challengeViewModel = model,
+                        marathonRecordViewModel = recordModel)
                 }
             }
             composeRule.waitUntil(timeoutMillis = 5_000) { !model.uiState.value.isLoading }

@@ -8,6 +8,12 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 abstract class QuizHistoryDao {
+    @Query("SELECT COALESCE(MAX(correctAnswers), 0) FROM quiz_results WHERE gameMode = 'marathon'")
+    abstract fun observeMarathonBest(): Flow<Int>
+
+    @Query("SELECT COALESCE(MAX(correctAnswers), 0) FROM quiz_results WHERE gameMode = 'marathon'")
+    protected abstract suspend fun findMarathonBest(): Int
+
     @Query("""
         SELECT finishedAtMillis, totalQuestions, correctAnswers
         FROM quiz_results WHERE finishedAtMillis >= :sinceMillis
@@ -45,9 +51,12 @@ abstract class QuizHistoryDao {
     protected abstract suspend fun insertAnswers(answers: List<QuizAnswerEntity>)
 
     @Transaction
-    open suspend fun saveQuiz(result: QuizResultEntity, answers: List<QuizAnswerEntity>) {
-        if (findResult(result.id) != null) return
-        insertResult(result)
+    open suspend fun saveQuiz(result: QuizResultEntity, answers: List<QuizAnswerEntity>): QuizSaveResult {
+        val existing = findResult(result.id)
+        if (existing != null) return QuizSaveResult(existing.id, existing.isMarathonRecord)
+        val isRecord = result.gameMode == "marathon" && result.correctAnswers > findMarathonBest()
+        insertResult(result.copy(isMarathonRecord = isRecord))
         insertAnswers(answers)
+        return QuizSaveResult(result.id, isRecord)
     }
 }

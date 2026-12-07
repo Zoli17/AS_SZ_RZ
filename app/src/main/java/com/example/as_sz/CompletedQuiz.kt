@@ -20,5 +20,10 @@ data class CompletedQuiz(
 )
 
 interface QuizHistoryDataSource {
-    suspend fun saveQuiz(quiz: CompletedQuiz): String
+    suspend fun saveQuiz(quiz: CompletedQuiz): QuizSaveResult
 }
+
+data class QuizSaveResult(
+    val id: String,
+    val isNewMarathonRecord: Boolean = false
+)

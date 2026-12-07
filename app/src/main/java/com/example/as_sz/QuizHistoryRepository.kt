@@ -1,7 +1,9 @@
 package com.example.as_sz
 
-class QuizHistoryRepository(private val dao: QuizHistoryDao) : QuizHistoryDataSource, QuizHistoryReader, ChallengeDataSource {
+class QuizHistoryRepository(private val dao: QuizHistoryDao) : QuizHistoryDataSource, QuizHistoryReader, ChallengeDataSource, MarathonRecordDataSource {
     val results = dao.observeResults()
+
+    override fun observeMarathonBest() = dao.observeMarathonBest()
 
     override fun observeChallengeGames(sinceMillis: Long) = dao.observeChallengeGames(sinceMillis)
 
@@ -15,7 +17,7 @@ class QuizHistoryRepository(private val dao: QuizHistoryDao) : QuizHistoryDataSo
             quiz.copy(answers = quiz.answers.sortedBy { it.position })
         }
 
-    override suspend fun saveQuiz(quiz: CompletedQuiz): String {
+    override suspend fun saveQuiz(quiz: CompletedQuiz): QuizSaveResult {
         val correctCount = quiz.answers.count { it.isCorrect }
         val result = QuizResultEntity(
             id = quiz.id,
@@ -45,7 +47,6 @@ class QuizHistoryRepository(private val dao: QuizHistoryDao) : QuizHistoryDataSo
                 timedOut = answer.timedOut
             )
         }
-        dao.saveQuiz(result, answers)
-        return quiz.id
+        return dao.saveQuiz(result, answers)
     }
 }

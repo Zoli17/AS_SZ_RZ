@@ -96,6 +96,7 @@ class HistoryScreenTest {
     @Test
     fun bottomNavigationOpensHistoryTab() {
         val profile = UserProfile(name = "Peter", avatarId = 0)
+        val recordModel = recordViewModel()
         val reader = object : QuizHistoryReader {
             override suspend fun getQuiz(id: String): QuizWithAnswers? = null
             override fun observeCategories() = MutableStateFlow<List<String>>(emptyList())
@@ -119,7 +120,8 @@ class HistoryScreenTest {
                     onSaveProfile = { _, _ -> },
                     quizViewModel = quizModel,
                     historyViewModel = historyModel,
-                    challengeViewModel = challengeModel
+                    challengeViewModel = challengeModel,
+                    marathonRecordViewModel = recordModel
                 )
             }
         }
@@ -130,6 +132,7 @@ class HistoryScreenTest {
     @Test
     fun homeTabWorksFromLobbyAndActiveQuiz() {
         val profile = UserProfile("Peter", 0)
+        val recordModel = recordViewModel()
         val reader = object : QuizHistoryReader {
             override suspend fun getQuiz(id: String): QuizWithAnswers? = null
             override fun observeCategories() = MutableStateFlow<List<String>>(emptyList())
@@ -148,7 +151,7 @@ class HistoryScreenTest {
         })
         composeRule.setContent {
             AS_SZTheme {
-                BottomNavigation(ProfileUiState(profile, false), profile, { _, _ -> }, quiz, history, challenge)
+                BottomNavigation(ProfileUiState(profile, false), profile, { _, _ -> }, quiz, history, challenge, recordModel)
             }
         }
         composeRule.onNodeWithText("Spustiť kvíz").performClick()
@@ -163,6 +166,10 @@ class HistoryScreenTest {
         composeRule.onNodeWithText("Navigation question").assertDoesNotExist()
         composeRule.runOnIdle { quiz.returnToLobby() }
     }
+
+    private fun recordViewModel() = MarathonRecordViewModel(object : MarathonRecordDataSource {
+        override fun observeMarathonBest() = MutableStateFlow(0)
+    })
 
     private fun sampleQuiz(id: String, categoryName: String, correctCount: Int): CompletedQuiz {
         val question = QuizQuestion(categoryName, "easy", "multiple", "Question", listOf("A", "B"), 0)

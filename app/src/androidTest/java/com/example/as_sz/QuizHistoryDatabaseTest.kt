@@ -5,6 +5,10 @@ import android.database.sqlite.SQLiteConstraintException
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.UUID
+import com.google.gson.JsonParser
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -166,6 +170,80 @@ class QuizHistoryDatabaseTest {
         val games = repository.observeChallengeGames(200L).first()
         assertEquals(listOf(300L, 200L), games.map { it.finishedAtMillis })
         assertTrue(games.all { it.totalQuestions == 2 && it.correctAnswers == 1 })
+    }
+
+    @Test
+    fun marathonRecordRequiresStrictImprovementAndRetryKeepsOriginalFlag() = runTest {
+        val repository = QuizHistoryRepository(database.quizHistoryDao())
+        assertEquals(0, repository.observeMarathonBest().first())
+        assertFalse(repository.saveQuiz(marathonQuiz("zero", 0)).isNewMarathonRecord)
+        val first = marathonQuiz("first", 2)
+        assertTrue(repository.saveQuiz(first).isNewMarathonRecord)
+        assertFalse(repository.saveQuiz(marathonQuiz("equal", 2)).isNewMarathonRecord)
+        assertFalse(repository.saveQuiz(marathonQuiz("lower", 1)).isNewMarathonRecord)
+        val classic = marathonQuiz("classic", 10).let { it.copy(config = it.config.copy(gameMode = "classic")) }
+        assertFalse(repository.saveQuiz(classic).isNewMarathonRecord)
+        assertEquals(2, repository.observeMarathonBest().first())
+        assertTrue(repository.saveQuiz(marathonQuiz("higher", 3)).isNewMarathonRecord)
+        assertTrue(repository.saveQuiz(first).isNewMarathonRecord)
+        assertEquals(3, repository.observeMarathonBest().first())
+        assertEquals(6, repository.results.first().size)
+        assertTrue(repository.getQuiz("first")!!.result.isMarathonRecord)
+    }
+
+    @Test
+    fun simultaneousMarathonSavesKeepHighestRecord() = runTest {
+        val repository = QuizHistoryRepository(database.quizHistoryDao())
+        coroutineScope {
+            listOf(
+                async { repository.saveQuiz(marathonQuiz("two", 2)) },
+                async { repository.saveQuiz(marathonQuiz("five", 5)) }
+            ).awaitAll()
+        }
+        assertEquals(5, repository.observeMarathonBest().first())
+        assertTrue(repository.getQuiz("five")!!.result.isMarathonRecord)
+    }
+
+    @Test
+    fun migrationFromVersionOnePreservesGamesAnswersAndExistingBest() = runTest {
+        database.close()
+        val fileName = "migration-test-${UUID.randomUUID()}.db"
+        temporaryFiles += fileName
+        val json = InstrumentationRegistry.getInstrumentation().context.assets
+            .open("com.example.as_sz.QuizHistoryDatabase/1.json").bufferedReader().use { it.readText() }
+        val schema = JsonParser.parseString(json).asJsonObject.getAsJsonObject("database")
+        context.openOrCreateDatabase(fileName, Context.MODE_PRIVATE, null).use { legacy ->
+            schema.getAsJsonArray("entities").forEach { entry ->
+                val entity = entry.asJsonObject
+                val table = entity.get("tableName").asString
+                legacy.execSQL(entity.get("createSql").asString.replace("\${TABLE_NAME}", table))
+                entity.getAsJsonArray("indices").forEach { index ->
+                    legacy.execSQL(index.asJsonObject.get("createSql").asString.replace("\${TABLE_NAME}", table))
+                }
+            }
+            schema.getAsJsonArray("setupQueries").forEach { legacy.execSQL(it.asString) }
+            legacy.execSQL("INSERT INTO quiz_results VALUES ('legacy',100,9,'General','easy','boolean','marathon',1000,1,1,0)")
+            legacy.execSQL("""INSERT INTO quiz_answers
+                (quizId,position,category,difficulty,questionType,questionText,options,selectedOptionIndex,correctOptionIndex,durationMillis,timedOut)
+                VALUES ('legacy',0,'General','easy','boolean','Old question','["True","False"]',0,0,1000,0)""")
+            legacy.version = 1
+        }
+        database = Room.databaseBuilder(context, QuizHistoryDatabase::class.java, fileName)
+            .addMigrations(QuizHistoryDatabase.MIGRATION_1_2).build()
+        val repository = QuizHistoryRepository(database.quizHistoryDao())
+        val loaded = repository.getQuiz("legacy")!!
+        assertEquals(1, loaded.result.correctAnswers)
+        assertFalse(loaded.result.isMarathonRecord)
+        assertEquals("Old question", loaded.answers.single().questionText)
+        assertEquals(listOf("True", "False"), loaded.answers.single().options)
+        assertEquals(1, repository.observeMarathonBest().first())
+        assertEquals(2, database.openHelper.readableDatabase.version)
+    }
+
+    private fun marathonQuiz(id: String, score: Int): CompletedQuiz {
+        val sample = sampleQuiz()
+        return sample.copy(id = id, config = sample.config.copy(gameMode = "marathon"),
+            answers = List(score) { sample.answers[0] } + sample.answers[1])
     }
 
     private fun sampleQuiz(): CompletedQuiz {
