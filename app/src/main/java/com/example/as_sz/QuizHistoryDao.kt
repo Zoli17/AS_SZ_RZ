@@ -9,6 +9,13 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 abstract class QuizHistoryDao {
     @Query("""
+        SELECT finishedAtMillis, totalQuestions, correctAnswers
+        FROM quiz_results WHERE finishedAtMillis >= :sinceMillis
+        ORDER BY finishedAtMillis DESC
+    """)
+    abstract fun observeChallengeGames(sinceMillis: Long): Flow<List<ChallengeGame>>
+
+    @Query("""
         SELECT * FROM quiz_results
         WHERE (:categoryName IS NULL OR categoryName = :categoryName)
         ORDER BY

@@ -1,7 +1,9 @@
 package com.example.as_sz
 
-class QuizHistoryRepository(private val dao: QuizHistoryDao) : QuizHistoryDataSource, QuizHistoryReader {
+class QuizHistoryRepository(private val dao: QuizHistoryDao) : QuizHistoryDataSource, QuizHistoryReader, ChallengeDataSource {
     val results = dao.observeResults()
+
+    override fun observeChallengeGames(sinceMillis: Long) = dao.observeChallengeGames(sinceMillis)
 
     override fun observeResults(filters: HistoryFilters) =
         dao.observeResults(filters.categoryName, filters.sort.queryValue)

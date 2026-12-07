@@ -108,6 +108,9 @@ class HistoryScreenTest {
         }
         val historyModel = HistoryViewModel(reader)
         val quizModel = QuizViewModel(source)
+        val challengeModel = ChallengeViewModel(object : ChallengeDataSource {
+            override fun observeChallengeGames(sinceMillis: Long) = MutableStateFlow<List<ChallengeGame>>(emptyList())
+        })
         composeRule.setContent {
             AS_SZTheme {
                 BottomNavigation(
@@ -115,12 +118,50 @@ class HistoryScreenTest {
                     profile = profile,
                     onSaveProfile = { _, _ -> },
                     quizViewModel = quizModel,
-                    historyViewModel = historyModel
+                    historyViewModel = historyModel,
+                    challengeViewModel = challengeModel
                 )
             }
         }
         composeRule.onNode(hasText("História") and hasClickAction()).performClick()
         composeRule.onNodeWithText("Zatiaľ nemáš uložené žiadne hry.").assertIsDisplayed()
+    }
+
+    @Test
+    fun homeTabWorksFromLobbyAndActiveQuiz() {
+        val profile = UserProfile("Peter", 0)
+        val reader = object : QuizHistoryReader {
+            override suspend fun getQuiz(id: String): QuizWithAnswers? = null
+            override fun observeCategories() = MutableStateFlow<List<String>>(emptyList())
+            override fun observeResults(filters: HistoryFilters) = MutableStateFlow<List<QuizResultEntity>>(emptyList())
+        }
+        val source = object : QuizDataSource {
+            override suspend fun getCategories() = emptyList<TriviaCategory>()
+            override suspend fun getQuestions(config: QuizConfig) = listOf(
+                QuizQuestion("Science", "easy", "boolean", "Navigation question", listOf("True", "False"), 0)
+            )
+        }
+        val history = HistoryViewModel(reader)
+        val quiz = QuizViewModel(source)
+        val challenge = ChallengeViewModel(object : ChallengeDataSource {
+            override fun observeChallengeGames(sinceMillis: Long) = MutableStateFlow<List<ChallengeGame>>(emptyList())
+        })
+        composeRule.setContent {
+            AS_SZTheme {
+                BottomNavigation(ProfileUiState(profile, false), profile, { _, _ -> }, quiz, history, challenge)
+            }
+        }
+        composeRule.onNodeWithText("Spustiť kvíz").performClick()
+        composeRule.onNodeWithText("Kategórie kvízu").assertIsDisplayed()
+        composeRule.onNode(hasText("Domov") and hasClickAction()).performClick()
+        composeRule.onNodeWithText("Spustiť kvíz").assertIsDisplayed()
+        composeRule.onNodeWithText("Spustiť kvíz").performClick()
+        composeRule.onNodeWithText("Začať kvíz").performClick()
+        composeRule.onNodeWithText("Navigation question").assertIsDisplayed()
+        composeRule.onNode(hasText("Domov") and hasClickAction()).performClick()
+        composeRule.onNodeWithText("Spustiť kvíz").assertIsDisplayed()
+        composeRule.onNodeWithText("Navigation question").assertDoesNotExist()
+        composeRule.runOnIdle { quiz.returnToLobby() }
     }
 
     private fun sampleQuiz(id: String, categoryName: String, correctCount: Int): CompletedQuiz {

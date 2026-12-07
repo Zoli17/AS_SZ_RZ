@@ -156,6 +156,18 @@ class QuizHistoryDatabaseTest {
         assertEquals(listOf("Question 0", "Question 1", "Question 2"), detail.answers.map { it.questionText })
     }
 
+    @Test
+    fun challengeQueryIncludesBoundaryAndOnlyReturnsRecentGames() = runTest {
+        val repository = QuizHistoryRepository(database.quizHistoryDao())
+        val sample = sampleQuiz()
+        repository.saveQuiz(sample.copy(id = "old", finishedAtMillis = 100L))
+        repository.saveQuiz(sample.copy(id = "boundary", finishedAtMillis = 200L))
+        repository.saveQuiz(sample.copy(id = "recent", finishedAtMillis = 300L))
+        val games = repository.observeChallengeGames(200L).first()
+        assertEquals(listOf(300L, 200L), games.map { it.finishedAtMillis })
+        assertTrue(games.all { it.totalQuestions == 2 && it.correctAnswers == 1 })
+    }
+
     private fun sampleQuiz(): CompletedQuiz {
         val question = QuizQuestion(
             "General Knowledge", "easy", "multiple", "Kto povedal \"A & B\"?",

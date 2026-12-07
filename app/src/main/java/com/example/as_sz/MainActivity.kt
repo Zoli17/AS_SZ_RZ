@@ -45,6 +45,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material3.RadioButton
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.FilterChip
 
@@ -68,6 +69,9 @@ class MainActivity : ComponentActivity() {
     }
     private val historyViewModel: HistoryViewModel by viewModels {
         HistoryViewModel.factory(historyRepository)
+    }
+    private val challengeViewModel: ChallengeViewModel by viewModels {
+        ChallengeViewModel.factory(historyRepository)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -115,7 +119,8 @@ class MainActivity : ComponentActivity() {
                             profile = profile,
                             onSaveProfile = profileViewModel::saveProfile,
                             quizViewModel = quizViewModel,
-                            historyViewModel = historyViewModel
+                            historyViewModel = historyViewModel,
+                            challengeViewModel = challengeViewModel
                         )
                     }
                 }
@@ -138,6 +143,7 @@ fun BottomNavigation(
     onSaveProfile: (String, Int) -> Unit,
     quizViewModel: QuizViewModel,
     historyViewModel: HistoryViewModel,
+    challengeViewModel: ChallengeViewModel,
     modifier: Modifier = Modifier
 ) {
     //riadi prechadzanie medzi obrazovkami
@@ -168,7 +174,7 @@ fun BottomNavigation(
                                     saveState = true //zachova stav odstranenych destinacii
                                 }
                                 launchSingleTop = true //zabrani pirdaniu dalsej kopie destinacie, ak uz je na vrchu zasobnika
-                                restoreState = true //umozni obnovit jej predtmy ulozeny navigacny stav
+                                restoreState = route != Destns.HOME //Domov ostava v zasobniku; neobnovujeme nad nim stary kviz
                             }
                         },
                         icon = {
@@ -191,6 +197,7 @@ fun BottomNavigation(
             composable(Destns.HOME) {
                 HomeScreen(
                     profile = profile,
+                    challengeViewModel = challengeViewModel,
                     onStartQuiz = {
                         navController.navigate(Destns.QUIZ) {
                             launchSingleTop = true
@@ -295,12 +302,13 @@ fun ProfileScreen(
 fun HomeScreen(
     profile: UserProfile,
     onStartQuiz: () -> Unit,
+    challengeViewModel: ChallengeViewModel,
     modifier: Modifier = Modifier
 ) {
     val avatars = listOf("🙂", "😎", "🤓")
 
     Column(
-        modifier = modifier.padding(16.dp),
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
@@ -316,6 +324,7 @@ fun HomeScreen(
         Button(onClick = onStartQuiz) {
             Text("Spustiť kvíz")
         }
+        ChallengeSection(challengeViewModel)
     }
 }
 
