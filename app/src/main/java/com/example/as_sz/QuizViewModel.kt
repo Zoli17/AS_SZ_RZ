@@ -52,6 +52,7 @@ data class QuizUiState(
 class QuizViewModel(
     private val repository: QuizDataSource,
     private val historyRepository: QuizHistoryDataSource? = null,
+    private val recordNotifications: RecordNotificationSender = RecordNotificationSender { _, _ -> },
     private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000 }
 ) : ViewModel() {
 
@@ -378,6 +379,14 @@ class QuizViewModel(
                             isNewMarathonRecord = saved.isNewMarathonRecord)
                     }
                 }
+                if (saved.isNewMarathonRecord && result.config.gameMode == "marathon") {
+                    try {
+                        recordNotifications.notifyNewRecord(saved.id, result.answers.count { it.isCorrect })
+                    } catch (exception: Exception) {
+                        if (exception is CancellationException) throw exception
+                        // Zlyhanie upozornenia nemení úspešný databázový zápis.
+                    }
+                }
             } catch (exception: Exception) {
                 if (exception is CancellationException) throw exception
                 if (pendingResult === result) {
@@ -434,9 +443,10 @@ class QuizViewModel(
         private const val PREFETCH_THRESHOLD = 10
         private const val REQUEST_INTERVAL_MILLIS = 5_000L
 
-        fun factory(repository: QuizDataSource, history: QuizHistoryDataSource) = viewModelFactory {
+        fun factory(repository: QuizDataSource, history: QuizHistoryDataSource,
+            notifications: RecordNotificationSender) = viewModelFactory {
             initializer {
-                QuizViewModel(repository, history)
+                QuizViewModel(repository, history, notifications)
             }
         }
     }

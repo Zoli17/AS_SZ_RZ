@@ -1,6 +1,7 @@
 package com.example.as_sz
 
 import android.os.Bundle
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -25,6 +26,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +54,9 @@ import androidx.compose.material3.FilterChip
 
 class MainActivity : ComponentActivity() {
 
+    private var notificationQuizId by mutableStateOf<String?>(null)
+    private val appNotifications by lazy { AppNotifications(applicationContext) }
+
     private val historyRepository by lazy {
         QuizHistoryRepository(QuizHistoryDatabase.getInstance(applicationContext).quizHistoryDao())
     }
@@ -64,7 +69,8 @@ class MainActivity : ComponentActivity() {
     private val quizViewModel: QuizViewModel by viewModels {
         QuizViewModel.factory(
             QuizRepository(TriviaNetwork.api),
-            historyRepository
+            historyRepository,
+            appNotifications
         )
     }
     private val historyViewModel: HistoryViewModel by viewModels {
@@ -79,6 +85,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        notificationQuizId = intent.getStringExtra(AppNotifications.EXTRA_QUIZ_ID)
         enableEdgeToEdge()
 
         setContent {
@@ -124,12 +131,22 @@ class MainActivity : ComponentActivity() {
                             quizViewModel = quizViewModel,
                             historyViewModel = historyViewModel,
                             challengeViewModel = challengeViewModel,
-                            marathonRecordViewModel = marathonRecordViewModel
+                            marathonRecordViewModel = marathonRecordViewModel,
+                            notificationQuizId = notificationQuizId,
+                            onNotificationHandled = {
+                                notificationQuizId = null
+                                intent.removeExtra(AppNotifications.EXTRA_QUIZ_ID)
+                            }
                         )
                     }
                 }
             }
         }
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        notificationQuizId = intent.getStringExtra(AppNotifications.EXTRA_QUIZ_ID)
     }
 }
 
@@ -149,6 +166,8 @@ fun BottomNavigation(
     historyViewModel: HistoryViewModel,
     challengeViewModel: ChallengeViewModel,
     marathonRecordViewModel: MarathonRecordViewModel,
+    notificationQuizId: String? = null,
+    onNotificationHandled: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     //riadi prechadzanie medzi obrazovkami
@@ -157,6 +176,18 @@ fun BottomNavigation(
     val entry by navController.currentBackStackEntryAsState()
     //nazov prave otvorenej strany
     val currentRoute = entry?.destination?.route
+
+    LaunchedEffect(notificationQuizId, currentRoute) {
+        if (currentRoute == null) return@LaunchedEffect
+        val id = notificationQuizId ?: return@LaunchedEffect
+        navController.navigate(Destns.HISTORY) {
+            popUpTo(navController.graph.startDestinationId) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+        historyViewModel.openQuiz(id)
+        onNotificationHandled()
+    }
 
     val tabs = listOf(
         Triple(Destns.HOME, "Domov", Icons.Default.Home),
@@ -333,6 +364,7 @@ fun HomeScreen(
         }
         ChallengeSection(challengeViewModel)
         MarathonRecordSection(marathonRecordViewModel)
+        NotificationSettingsCard()
     }
 }
 

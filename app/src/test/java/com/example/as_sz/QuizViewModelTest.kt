@@ -870,6 +870,100 @@ class QuizViewModelTest {
         assertFalse(model.uiState.value.isNewMarathonRecord)
     }
 
+    @Test
+    fun notificationWaitsForConfirmedSaveAndIsNotRepeated() = runTest {
+        val saved = CompletableDeferred<QuizSaveResult>()
+        val events = mutableListOf<Pair<String, Int>>()
+        val history = object : QuizHistoryDataSource {
+            override suspend fun saveQuiz(quiz: CompletedQuiz) = saved.await()
+        }
+        val sender = RecordNotificationSender { id, score -> events += id to score }
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question, question) }, history, sender) { testScheduler.currentTime }
+        model.startQuiz(config)
+        runCurrent()
+        model.onQuestionDisplayed()
+        model.selectAnswer(1)
+        model.nextQuestion()
+        model.onQuestionDisplayed()
+        model.selectAnswer(0)
+        runCurrent()
+        assertTrue(events.isEmpty())
+        saved.complete(QuizSaveResult("record", true))
+        runCurrent()
+        model.retrySaveResult()
+        model.nextQuestion()
+        runCurrent()
+        assertEquals(listOf("record" to 1), events)
+    }
+
+    @Test
+    fun notificationFailureDoesNotTurnSavedGameIntoStorageError() = runTest {
+        val history = object : QuizHistoryDataSource {
+            override suspend fun saveQuiz(quiz: CompletedQuiz) = QuizSaveResult(quiz.id, true)
+        }
+        val sender = RecordNotificationSender { _, _ -> throw IllegalStateException("notification failed") }
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question) }, history, sender) { testScheduler.currentTime }
+        model.startQuiz(config)
+        runCurrent()
+        model.onQuestionDisplayed()
+        model.selectAnswer(0)
+        runCurrent()
+        assertTrue(model.uiState.value.savedResultId != null)
+        assertNull(model.uiState.value.resultSaveError)
+        assertFalse(model.uiState.value.isSavingResult)
+    }
+
+    @Test
+    fun failedSaveAndOrdinaryResultDoNotSendNotification() = runTest {
+        var sends = 0
+        var fail = true
+        val history = object : QuizHistoryDataSource {
+            override suspend fun saveQuiz(quiz: CompletedQuiz): QuizSaveResult {
+                if (fail) throw IOException("storage failed")
+                return QuizSaveResult(quiz.id, false)
+            }
+        }
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question) }, history,
+            RecordNotificationSender { _, _ -> sends++ }) { testScheduler.currentTime }
+        model.startQuiz(config)
+        runCurrent()
+        model.onQuestionDisplayed()
+        model.selectAnswer(0)
+        runCurrent()
+        assertEquals(0, sends)
+        fail = false
+        model.retrySaveResult()
+        runCurrent()
+        assertEquals(0, sends)
+    }
+
+    @Test
+    fun oldSaveNotifiesUsingOldSnapshotAfterNewGameStarts() = runTest {
+        val saved = CompletableDeferred<QuizSaveResult>()
+        val events = mutableListOf<Pair<String, Int>>()
+        val history = object : QuizHistoryDataSource {
+            override suspend fun saveQuiz(quiz: CompletedQuiz) = saved.await()
+        }
+        val model = QuizViewModel(FakeQuizDataSource { listOf(question, question) }, history,
+            RecordNotificationSender { id, score -> events += id to score }) { testScheduler.currentTime }
+        model.startQuiz(config)
+        runCurrent()
+        model.onQuestionDisplayed()
+        model.selectAnswer(1)
+        model.nextQuestion()
+        model.onQuestionDisplayed()
+        model.selectAnswer(0)
+        runCurrent()
+        model.returnToLobby()
+        model.startQuiz(config.copy(gameMode = "classic"))
+        runCurrent()
+        saved.complete(QuizSaveResult("old-record", true))
+        runCurrent()
+        assertEquals(listOf("old-record" to 1), events)
+        assertNull(model.uiState.value.savedResultId)
+        assertFalse(model.uiState.value.isQuizFinished)
+    }
+
     private fun marathonQuestions(start: Int) = (start until start + 50).map {
         question.copy(text = "Marathon question $it")
     }
