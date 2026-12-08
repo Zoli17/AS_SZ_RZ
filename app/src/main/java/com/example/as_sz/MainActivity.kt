@@ -85,6 +85,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DailyReminderNotifications(applicationContext)
+        DailyReminderScheduler.schedule(applicationContext)
         notificationQuizId = intent.getStringExtra(AppNotifications.EXTRA_QUIZ_ID)
         enableEdgeToEdge()
 

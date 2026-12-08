@@ -45,8 +45,9 @@ fun NotificationSettingsCard() {
     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Upozornenia", style = MaterialTheme.typography.titleLarge)
+            Text("Ak dnes nedokončíš kvíz, večer ti ho pripomenieme. Jednotlivé druhy upozornení môžeš upraviť v nastaveniach.")
             Text(if (enabled) "Upozornenia na rekordy sú zapnuté."
-                else "Upozornenia sú vypnuté. Rekordy sa naďalej ukladajú.")
+                else "Upozornenia na rekordy sú vypnuté. Rekordy sa naďalej ukladajú.")
             if (!permissionGranted) {
                 Button(onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
                     Text("Zapnúť upozornenia")

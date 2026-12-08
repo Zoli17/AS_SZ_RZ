@@ -1,0 +1,234 @@
+KROK 16 - DENNÁ PRIPOMIENKA CEZ WORKMANAGER
+=========================================
+
+1. ČO TENTO KROK PRIDÁVA
+
+WorkManager približne raz za hodinu preverí, či dnes používateľ dokončil
+kvíz. V miestnom čase od 18:00 do 21:59 môže poslať pripomienku, ak žiadny
+dnešný dokončený test nenájde. Po úspešnom odoslaní uloží dnešný dátum
+do DataStore, aby ďalšie kontroly v ten istý deň neposielali novú pripomienku.
+Používateľ musí mať vytvorený profil a povolené upozornenia aj tento kanál.
+
+Zadanie rozlišuje odohranie testu od úspešného splnenia výzvy na 80 %.
+Aj dnešný slabší výsledok je dokončený test a zastaví túto pripomienku.
+Samotná sedemdňová výzva naďalej počíta iba dni s úspešnosťou aspoň 80 %.
+Rozbehnutá nedokončená hra ešte nie je uložený výsledok a nepočíta sa.
+
+Tento krok rieši dennú výzvu. Kontrola dlhšej neaktivity príde samostatne.
+Nemeníme existujúce otázky, výsledky ani databázovú schému verzie 2.
+
+2. KTORÉ SÚBORY SA MENIA
+
+app/build.gradle.kts
+- pridáva work-runtime-ktx:2.12.0 pre aplikáciu;
+- work-testing:2.12.0 slúži iba testom.
+
+app/src/main/java/com/example/as_sz/
+- DailyReminder.kt: pravidlá dňa a večerného intervalu;
+- DailyReminderRepository.kt: uloženie posledného pripomenutého dňa;
+- DailyReminderNotifications.kt: samostatný kanál a odoslanie upozornenia;
+- DailyReminderWorker.kt: jeden beh kontroly na pozadí;
+- DailyReminderScheduler.kt: naplánovanie jedinečnej opakovanej práce;
+- MainActivity.kt: vytvorenie kanála a naplánovanie pri otvorení aplikácie;
+- NotificationSettingsCard.kt: text vysvetľujúci dennú pripomienku.
+
+Testy sú v DailyReminderTest.kt a DailyReminderIntegrationTest.kt.
+Ich implementáciu pri výučbe preskočíme, do bežného APK sa nepribaľujú.
+
+3. CELÝ TOK ÚDAJOV
+
+MainActivity.onCreate()
+  -> vytvorenie kanála Denná výzva
+  -> DailyReminderScheduler.schedule()
+  -> WorkManager uchová periodickú požiadavku
+  -> neskôr spustí DailyReminderWorker.doWork()
+  -> ProfileRepository načíta profil z DataStore
+  -> QuizHistoryRepository načíta dnešné výsledky z Room
+  -> DailyReminderRepository načíta posledný pripomenutý dátum
+  -> dailyReminderDay() rozhodne, či teraz možno pripomenúť
+  -> DailyReminderNotifications.send() preverí povolenia a odošle upozornenie
+  -> iba pri úspechu DailyReminderRepository.markSent() uloží dátum.
+
+Worker sa spúšťa aj bez otvorenej obrazovky. Nepotrebuje ViewModel,
+Compose stav ani internet: pracuje s miestnymi repozitármi.
+Room zostáva zdrojom pravdy o odohraných hrách, DataStore o pripomenutí.
+
+4. DAILYREMINDER.KT - ČISTÁ DÁTUMOVÁ LOGIKA
+
+dailyReminderDay(now, zone, games, lastReminderDay) vracia LocalDate?,
+teda dnešný dátum, ak treba pripomenúť, inak null.
+
+Instant označuje konkrétny okamih nezávislý od časového pásma.
+now.atZone(zone) ho premení na miestny dátum a čas telefónu.
+toLocalDate() získa iba dátum. Nepripočítavame pevne 24 hodín;
+používame miestne dni, takže sa zohľadňuje aj letný čas.
+
+localNow.hour !in 18..21 znamená hodinu mimo rozsahu 18 až 21 vrátane.
+O 17:59 pripomienka neodíde, o 18:00 už môže, o 22:00 už nie.
+lastReminderDay == today.toString() znamená, že sme dnes už pripomenuli.
+V oboch prípadoch sa vráti null.
+
+games.any { ... } zisťuje, či existuje aspoň jedna dnešná dokončená hra.
+finishedAtMillis premeníme na Instant a následne miestny dátum.
+Budúce záznamy ignorujeme: dokončenie nesmie byť neskôr ako now.
+Skóre tu nekontrolujeme, pretože pripomíname chýbajúci odohraný test.
+
+5. DAILYREMINDERREPOSITORY.KT - PAMÄŤ MEDZI SPUSTENIAMI
+
+Context.reminderDataStore je rozširujúca vlastnosť s preferencesDataStore
+a názvom reminders. Ide o samostatný súbor nastavení vedľa user_profile;
+profilové hodnoty name a avatar_id sa tým nemenia.
+
+LAST_REMINDER_DAY je kľúč typu String s názvom last_daily_reminder_day.
+Ukladáme napríklad 2026-12-08, nie iba číslo dňa v mesiaci.
+lastReminderDay() cez data.first() načíta aktuálnu hodnotu a skončí;
+nepotrebujeme ju priebežne sledovať cez collect počas celej existencie práce.
+Ak kľúč ešte neexistuje, dostaneme null.
+
+markSent(day) cez dataStore.edit zapíše dátum. suspend umožní čakanie
+na čítanie alebo zápis bez blokovania vlákna počas pozastavenia korutiny.
+Po zatvorení a otvorení aplikácie zostane údaj uložený.
+
+6. DAILYREMINDERNOTIFICATIONS.KT - UPOZORNENIE
+
+Trieda vytvorí samostatný kanál daily_challenge s názvom Denná výzva.
+Používateľ ho môže vypnúť nezávisle od kanála Rekordy maratónu.
+MainActivity ho vytvorí už pri štarte, aby bol dostupný v nastaveniach
+ešte pred prvým upozornením. Opakované vytvorenie existujúceho kanála
+neobchádza používateľove nastavenia.
+
+send() vracia Boolean. Najprv skontroluje POST_NOTIFICATIONS, vypnutie
+upozornení celej aplikácie aj importance tohto kanála.
+Ak nemôže odoslať, vráti false. SecurityException zachytí rovnako ako
+odosielanie upozornení na rekord; povolenie sa mohlo medzitým zmeniť.
+true znamená, že volanie notify prebehlo bez tejto chyby, nie potvrdenie,
+že používateľ upozornenie videl alebo si ho prečítal.
+
+Intent smeruje na MainActivity, ale neobsahuje ID historickej hry.
+Pripomienka otvára aplikáciu, nie detail výsledku. Pri už otvorenej
+aktivite zostáva aktuálna obrazovka, nepresmerúvame násilne rozbehnutý kvíz.
+PendingIntent má vlastný requestCode 1002, FLAG_UPDATE_CURRENT a IMMUTABLE.
+Text je Dnešná výzva čaká a vysvetľuje, že dnes ešte chýba dokončený kvíz.
+
+TAG daily-challenge-reminder a NOTIFICATION_ID 1002 sú stabilné.
+Ak by sa odoslanie zopakovalo pred uložením dátumu, aktualizuje sa tá istá
+aktívna notifikácia. setOnlyAlertOnce obmedzuje opakovaný zvuk pri aktualizácii.
+setAutoCancel odstráni notifikáciu po kliknutí. CATEGORY_REMINDER určuje účel.
+Voliteľný channelId a tag umožňujú izolované testovanie bez zásahu
+do skutočných upozornení používateľa.
+
+7. DAILYREMINDERWORKER.KT - JEDEN BEH KONTROLY
+
+DailyReminderWorker dedí z CoroutineWorker, ktorý poskytuje WorkManager.
+Android odovzdá Context a WorkerParameters pri vytvorení pracovníka.
+applicationContext používame pre repozitáre; nedržíme odkaz na obrazovku.
+override suspend fun doWork(): Result je vstupný bod jedného behu.
+
+1. Načítame profil cez profile.first(). Ak je meno prázdne, skončíme
+   úspešne bez pripomienky: onboarding ešte nie je dokončený.
+2. Získame Instant.now(), systémové časové pásmo a dnešný miestny dátum.
+3. today.atStartOfDay(zone) určí miestny začiatok dňa. Jeho epochové
+   milisekundy odovzdáme histórii ako dolnú hranicu čítania.
+4. observeChallengeGames(since).first() získa aktuálne výsledky z Room.
+   Používame existujúci repozitár, nepristupujeme ku hrám z UI stavu.
+5. dailyReminderDay() rozhodne podľa času, výsledkov a uloženého dňa.
+   ?: return Result.success() skončí, ak pripomienku netreba.
+6. Ak send() vráti true, uložíme deň cez markSent(day).
+7. Result.success() znamená úspešné vykonanie kontroly, aj ak nebolo
+   potrebné odoslať upozornenie alebo používateľ upozornenia zamietol.
+
+Pri chybe čítania alebo zápisu vrátime Result.retry(), kým runAttemptCount
+nedosiahne 3; potom Result.failure(). WorkManager rieši odstup opakovania.
+CancellationException posielame ďalej: zrušenú prácu nesmieme zameniť
+za obyčajnú chybu alebo dokončenie. Ďalší periodický cyklus vždy znovu
+vyhodnotí aktuálny čas a dátum, takže neskorý pokus neposiela nočný oznam.
+
+8. DAILYREMINDERSCHEDULER.KT - NAPLÁNOVANIE
+
+PeriodicWorkRequestBuilder<DailyReminderWorker>(1, TimeUnit.HOURS)
+vytvorí požiadavku na opakovanú prácu s hodinovým intervalom.
+setInitialDelay(1, TimeUnit.HOURS) odloží prvý beh približne o hodinu.
+Pripomienka preto nevyskočí okamžite pri prvom spustení aplikácie.
+
+enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+uloží prácu pod stabilným názvom daily-challenge-reminder.
+KEEP ponechá existujúcu aktívnu prácu. Nové otvorenie aplikácie alebo
+otočenie obrazovky nevytvorí druhý časovač a neposunie pôvodný rozvrh.
+Voliteľný workName slúži testu, aby nepoužil skutočnú naplánovanú prácu.
+Funkcia vracia Operation, pomocou ktorej test počká na dokončenie zápisu
+požiadavky; nejde o čakanie na samotnú hodinovú kontrolu.
+
+WorkManager uchováva naplánovanie mimo pamäte aktivity a vie pokračovať
+po bežnom ukončení procesu aj reštarte zariadenia. Vynútené zastavenie
+aplikácie v nastaveniach Androidu je osobitný prípad; nejde o bežné zavretie.
+Pri úsporných režimoch môže byť práca odložená. Nejde o presný budík
+na 18:00 a ak Android nevykoná žiadny beh vo večernom okne, oznam sa
+v daný deň nemusí zobraziť. Nepotrebujeme oprávnenie na presné alarmy.
+
+9. PREČO TENTO NÁVRH
+
+Pravidlá sú mimo Composable aj Worker API a dajú sa overiť pevnými dátumami.
+Worker iba prepája repozitáre, pravidlá a systémové upozornenie.
+Nenahrádzame Room ani DataStore globálnou premennou a nepridávame timer
+do ViewModelu, ktorý by zanikol spolu s procesom.
+Odoslanie a následný zápis dátumu nie sú spoločná databázová transakcia.
+Pri páde medzi nimi sa môže pokus zopakovať; stabilná značka a číslo
+aktualizujú existujúcu notifikáciu. Nesľubujeme presne jedno doručenie
+za každých okolností. Pri normálnych behoch uložený dátum zabráni opakovaniu.
+
+10. OVERENIE
+
+Lokálne testy pravidiel pokrývajú večerné okno, tichú noc a ráno,
+dnešnú hru s nízkym skóre, včerajšiu a budúcu hru, opakovanie v rovnaký
+deň, miestny dátum odlišný od UTC, iné časové pásmo a letný čas.
+Prístrojové testy kontrolujú jedinečné plánovanie, doručenie a obsah,
+zablokovaný kanál a úspešné ukončenie Workeru pri zamietnutom povolení.
+Výsledky overenia:
+- assembleDebug a assembleDebugAndroidTest prešli;
+- 79 lokálnych testov bez zlyhaní, z toho 9 nových pre dennú pripomienku
+  (78 testov aplikačnej logiky a jeden pôvodný ukážkový test);
+- všetky 4 nové prístrojové scenáre overené v oddelených behoch:
+  unikátne plánovanie, odoslanie pri povolení, vypnutý kanál a Worker
+  pri zamietnutom povolení;
+- ďalšie 4 pôvodné scenáre pre notifikácie rekordov a navigáciu detailu
+  prešli tiež, vrátane zamietnutého povolenia;
+- testy vyžadujúce opačný stav povolenia sa v príslušnom behu preskočia,
+  preto sme povolený a zamietnutý stav overovali samostatne;
+- prvý kombinovaný beh na čerstvo spustenom emulátore skončil správou
+  Process crashed bez výsledkov. Samostatné opakované behy prešli;
+  príčina prvého ukončenia nebola potvrdená;
+- APK sa aktualizovalo cez install -r bez odinštalovania, kontrolný súčet
+  profilu zostal rovnaký a pôvodné povolenie upozornení sa obnovilo;
+- git diff --check nehlási chyby whitespace.
+
+11. AKO TO OVERIŤ RUČNE
+
+1. Otvor aplikáciu s vytvoreným profilom a povoľ upozornenia.
+2. V systémových nastaveniach over samostatný kanál Denná výzva.
+3. Ak dnes nemáš dokončený kvíz, pri niektorom večernom behu môže prísť oznam.
+4. Kliknutie otvorí aplikáciu, bez požiadavky na historický detail.
+5. Ďalšia bežná kontrola v ten istý deň nemá znovu poslať oznam.
+6. Dnešná dokončená hra má pripomienku potlačiť bez ohľadu na skóre.
+7. Vypnutie kanála alebo povolenia nesmie ovplyvniť uloženie výsledkov.
+Nemusíš meniť hodiny telefónu ani čakať na večer kvôli štúdiu;
+časové hranice sú overené automatickými testami s pevnými dátumami.
+
+12. POSTUP A ZDROJE
+
+Odhad dokončenia: pred krokom 86 %, po dokončení približne 89 % (+3 p. b.).
+Percentá vyjadrujú rozsah, nie garantované body. Zostáva pripomienka
+dlhšej neaktivity, zdieľanie, finálna dokumentácia a kontrola odovzdania.
+Commit 15 (7ccaef2, 7. 12. 2026 19:42) bol na pokyn používateľa pushnutý.
+Krok 16 sme prešli po malých blokoch s kontrolnými otázkami. Používateľ
+schválil commit s dátumom 8. 12. 2026 dopoludnia; zvolený čas autora
+aj committera je 10:24 +0100. Push tohto kroku zatiaľ nebol schválený.
+
+Zadanie: https://android.mpage.sk/zadanie.php
+WorkManager verzie a závislosti:
+https://developer.android.com/jetpack/androidx/releases/work
+Opakované požiadavky a nepresné časovanie:
+https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work
+Jedinečná práca:
+https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/manage-work
+Testovanie pracovníkov:
+https://developer.android.com/develop/background-work/background-tasks/testing/persistent/worker-impl
