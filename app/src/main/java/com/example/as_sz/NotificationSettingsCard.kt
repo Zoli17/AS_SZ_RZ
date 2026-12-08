@@ -46,6 +46,7 @@ fun NotificationSettingsCard() {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Upozornenia", style = MaterialTheme.typography.titleLarge)
             Text("Ak dnes nedokončíš kvíz, večer ti ho pripomenieme. Jednotlivé druhy upozornení môžeš upraviť v nastaveniach.")
+            Text("Po 3 dňoch bez otvorenia aplikácie pripomenieme ďalšie otázky. Túto pripomienku posielame najskôr po ďalších 3 dňoch.")
             Text(if (enabled) "Upozornenia na rekordy sú zapnuté."
                 else "Upozornenia na rekordy sú vypnuté. Rekordy sa naďalej ukladajú.")
             if (!permissionGranted) {

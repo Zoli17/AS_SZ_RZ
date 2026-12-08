@@ -7,6 +7,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import java.io.IOException
+import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -86,6 +90,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DailyReminderNotifications(applicationContext)
+        InactivityReminderNotifications(applicationContext)
         DailyReminderScheduler.schedule(applicationContext)
         notificationQuizId = intent.getStringExtra(AppNotifications.EXTRA_QUIZ_ID)
         enableEdgeToEdge()
@@ -145,6 +150,17 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch {
+            try {
+                DailyReminderRepository(applicationContext).markAppUsed(System.currentTimeMillis())
+            } catch (exception: IOException) {
+                Log.w("MainActivity", "Čas otvorenia aplikácie sa nepodarilo uložiť.", exception)
+            }
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

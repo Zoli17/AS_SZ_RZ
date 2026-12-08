@@ -24,10 +24,17 @@ class DailyReminderWorker(context: Context, parameters: WorkerParameters) :
             )  //poskytuje prístup k dokončeným hrám v Room
             val since = today.atStartOfDay(zone).toInstant().toEpochMilli()  //zaciatok dna
             val games = history.observeChallengeGames(since).first() //hry v ten den
-            val day = dailyReminderDay(now, zone, games, reminders.lastReminderDay())
+            val kind = reminderKind(now, zone, games, reminders.lastReminderDay(), reminders.activity())
                 ?: return Result.success()
-            if (DailyReminderNotifications(applicationContext).send()) {
-                reminders.markSent(day)
+            val sent = when (kind) {
+                ReminderKind.DAILY -> DailyReminderNotifications(applicationContext).send()
+                ReminderKind.INACTIVITY -> InactivityReminderNotifications(applicationContext).send()
+            }
+            if (sent) {
+                when (kind) {
+                    ReminderKind.DAILY -> reminders.markSent(today)
+                    ReminderKind.INACTIVITY -> reminders.markInactivityReminderSent(now.toEpochMilli(), today)
+                }
             }
             // Zamietnuté upozornenia nie sú chyba, kvôli ktorej treba opakovať prácu.
             Result.success()
