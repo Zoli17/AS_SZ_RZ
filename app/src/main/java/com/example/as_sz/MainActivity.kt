@@ -45,9 +45,19 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.as_sz.ui.theme.AS_SZTheme
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.CardDefaults
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.material3.RadioButton
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.horizontalScroll
@@ -301,36 +311,56 @@ fun ProfileScreen(
         mutableIntStateOf(profile.avatarId)
     }
 
-    val avatars = listOf("🙂", "😎", "🤓")
-
     Column(
-        modifier = modifier.padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             text = if (profile.name.isBlank()) "Vytvorenie profilu" else "Úprava profilu",
-            style = MaterialTheme.typography.headlineMedium
+            style = MaterialTheme.typography.headlineMedium,
+            textAlign = TextAlign.Center
         )
+
+        ProfileAvatar(avatarId, modifier = Modifier.size(96.dp), contentDescription = "Vybraný avatar")
 
         TextField(
             value = name,
             onValueChange = { name = it },
             label = { Text("Tvoje meno") },
             singleLine = true,
+            modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(),
             enabled = !isSaving
         )
 
-        Text("Vybraný avatar: ${avatars[avatarId.coerceIn(0, 2)]}")
+        Text("Vyber si avatara", style = MaterialTheme.typography.titleMedium)
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            avatars.forEachIndexed { index, avatar ->
-                Button(
+        Row(
+            modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            profileAvatars.indices.forEach { index ->
+                OutlinedCard(
                     onClick = { avatarId = index },
-                    enabled = !isSaving
-                ) {
-                    Text(
-                        text = if (avatarId == index) "$avatar ✓" else avatar
+                    enabled = !isSaving,
+                    modifier = Modifier.weight(1f).semantics { selected = avatarId == index },
+                    border = BorderStroke(
+                        if (avatarId == index) 2.dp else 1.dp,
+                        if (avatarId == index) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    colors = CardDefaults.outlinedCardColors(
+                        containerColor = if (avatarId == index) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surface
                     )
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ProfileAvatar(index, modifier = Modifier.size(56.dp))
+                        Text("Avatar ${index + 1}", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
         }
@@ -338,12 +368,14 @@ fun ProfileScreen(
         error?.let { message ->
             Text(
                 text = message,
-                color = MaterialTheme.colorScheme.error
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center
             )
         }
 
         Button(
             onClick = { onSave(name, avatarId) },
+            modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
             enabled = name.isNotBlank() && !isSaving
         ) {
             Text(
@@ -361,23 +393,23 @@ fun HomeScreen(
     marathonRecordViewModel: MarathonRecordViewModel,
     modifier: Modifier = Modifier
 ) {
-    val avatars = listOf("🙂", "😎", "🤓")
-
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             text = "Kvíz",
             style = MaterialTheme.typography.headlineMedium
         )
 
+        ProfileAvatar(profile.avatarId, contentDescription = "Profilový avatar")
         Text(
-            text = "${avatars[profile.avatarId.coerceIn(0, 2)]} Ahoj, ${profile.name}!", //coerceIn(0, 2) ho obmedzí na platný rozsah indexov zoznamu
+            text = "Ahoj, ${profile.name}!",
             style = MaterialTheme.typography.bodyLarge
         )
 
-        Button(onClick = onStartQuiz) {
+        Button(onClick = onStartQuiz, modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth()) {
             Text("Spustiť kvíz")
         }
         ChallengeSection(challengeViewModel)
@@ -393,15 +425,16 @@ fun ChoiceRow(
     selectedValue: String,
     onSelect: (String) -> Unit
 ) {
-    Column {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center
         )
 
         Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
         ) {
             options.forEach { (value, label) ->
                 FilterChip(
@@ -445,127 +478,99 @@ fun QuizScreen(
     }
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
-            text = "Kategórie kvízu",
-            style = MaterialTheme.typography.headlineMedium
-        )
-
-        ChoiceRow(
-            title = "Náročnosť",
-            options = listOf(
-                "" to "Ľubovoľná",
-                "easy" to "Ľahká",
-                "medium" to "Stredná",
-                "hard" to "Ťažká"
-            ),
-            selectedValue = difficulty,   //povie komponentu ktory moznost je aktualne vybrana
-            onSelect = { difficulty = it }
-        )
-
-        ChoiceRow(
-            title = "Typ otázok",
-            options = listOf(
-                "multiple" to "Štyri možnosti",
-                "boolean" to "Pravda / nepravda"
-            ),
-            selectedValue = questionType,
-            onSelect = { questionType = it }
-        )
-
-        ChoiceRow(
-            title = "Herný režim",
-            options = listOf(
-                "classic" to "Klasický",
-                "marathon" to "Maratón"
-            ),
-            selectedValue = gameMode,
-            onSelect = { gameMode = it }
-        )
-
-        val error = state.error
-
-        when {
-            state.isLoading -> {
-                CircularProgressIndicator()
+        LazyColumn(
+            modifier = Modifier.weight(1f).widthIn(max = 600.dp).fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item {
+                Text("Kategórie kvízu", style = MaterialTheme.typography.headlineMedium,
+                    textAlign = TextAlign.Center)
             }
-
-            error != null -> {
-                Text(
-                    text = error,
-                    color = MaterialTheme.colorScheme.error
+            item {
+                ChoiceRow(
+                    title = "Náročnosť",
+                    options = listOf("" to "Ľubovoľná", "easy" to "Ľahká",
+                        "medium" to "Stredná", "hard" to "Ťažká"),
+                    selectedValue = difficulty, //povie komponentu ktory moznost je aktualne vybrana
+                    onSelect = { difficulty = it }
                 )
-
-                Button(onClick = viewModel::loadCategories) {
-                    Text("Skúsiť znova")
-                }
             }
-
-            else -> {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+            item {
+                ChoiceRow(
+                    title = "Typ otázok",
+                    options = listOf("multiple" to "Štyri možnosti", "boolean" to "Pravda / nepravda"),
+                    selectedValue = questionType,
+                    onSelect = { questionType = it }
+                )
+            }
+            item {
+                ChoiceRow(
+                    title = "Herný režim",
+                    options = listOf("classic" to "Klasický", "marathon" to "Maratón"),
+                    selectedValue = gameMode,
+                    onSelect = { gameMode = it }
+                )
+            }
+            when {
+                state.isLoading -> item { CircularProgressIndicator() }
+                state.error != null -> item {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(state.error!!, color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center)
+                        Button(onClick = viewModel::loadCategories) { Text("Skúsiť znova") }
+                    }
+                }
+                else -> {
                     item {
                         Row(
-                            modifier = Modifier.clickable {
-                                selectedCategoryId = null
-                            },
+                            modifier = Modifier.fillMaxWidth().clickable { selectedCategoryId = null },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RadioButton(
-                                selected = selectedCategoryId == null,
-                                onClick = { selectedCategoryId = null }
-                            )
-                            Text("Ľubovoľná kategória")
+                            RadioButton(selected = selectedCategoryId == null,
+                                onClick = { selectedCategoryId = null })
+                            Text("Ľubovoľná kategória", modifier = Modifier.weight(1f),
+                                textAlign = TextAlign.Center)
                         }
                     }
-
-                    items(
-                        items = state.categories,
-                        key = { category -> category.id }
-                    ) { category ->
+                    items(state.categories, key = { it.id }) { category ->
                         Row(
-                            modifier = Modifier.clickable {
-                                selectedCategoryId = category.id
-                            },
+                            modifier = Modifier.fillMaxWidth().clickable { selectedCategoryId = category.id },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RadioButton(
-                                selected = selectedCategoryId == category.id,
-                                onClick = {
-                                    selectedCategoryId = category.id
-                                }
-                            )
-                            Text(text = category.name)
+                            RadioButton(selected = selectedCategoryId == category.id,
+                                onClick = { selectedCategoryId = category.id })
+                            Text(category.name, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
                         }
                     }
                 }
             }
         }
-
-        Button(
-            onClick = {
-                viewModel.startQuiz(
-                    QuizConfig(
-                        categoryId = selectedCategoryId,
-                        difficulty = difficulty,
-                        questionType = questionType,
-                        gameMode = gameMode
-                    )
-                )
-            },
-            enabled = !state.isLoading
+        Row(
+            modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Začať kvíz")
-        }
-
-        Button(onClick = onNavigateBack) {
-            Text("Späť")
+            OutlinedButton(
+                onClick = onNavigateBack, modifier = Modifier.weight(1f)
+            ) { Text("Späť") }
+            Button(
+                onClick = {
+                    viewModel.startQuiz(
+                        QuizConfig(selectedCategoryId, difficulty, questionType, gameMode)
+                    )
+                },
+                enabled = !state.isLoading,
+                modifier = Modifier.weight(2f)
+            ) { Text("Začať kvíz") }
         }
     }
 }

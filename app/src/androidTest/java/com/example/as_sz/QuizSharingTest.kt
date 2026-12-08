@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -15,7 +16,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
-import androidx.test.platform.app.InstrumentationRegistry
 import com.example.as_sz.ui.theme.AS_SZTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -45,7 +45,7 @@ class QuizSharingTest {
     @After fun cleanup() { Intents.release() }
 
     @Composable
-    private fun screen(state: QuizUiState) {
+    private fun SharingTestScreen(state: QuizUiState) {
         QuizQuestionScreen(
             state = state, onQuestionDisplayed = {}, onSelectAnswer = {}, onNextQuestion = {},
             onRetry = {}, onRetryMoreQuestions = {}, onRetrySaveResult = {}, onReturnToLobby = {}
@@ -53,7 +53,7 @@ class QuizSharingTest {
     }
 
     @Test fun finishedResultOpensPlainTextChooserAndKeepsResultAfterCancellation() {
-        composeRule.setContent { AS_SZTheme { screen(finished()) } }
+        composeRule.setContent { AS_SZTheme { SharingTestScreen(finished()) } }
         composeRule.onNodeWithText("Zdieľať výsledok").performScrollTo().performClick()
         val chooser = Intents.getIntents().single { it.action == Intent.ACTION_CHOOSER }
         val send = chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
@@ -69,7 +69,7 @@ class QuizSharingTest {
 
     @Test fun activeQuestionDoesNotOfferSharing() {
         val state = finished().copy(isQuizFinished = false, questions = listOf(question), resultSaveError = null)
-        composeRule.setContent { AS_SZTheme { screen(state) } }
+        composeRule.setContent { AS_SZTheme { SharingTestScreen(state) } }
         composeRule.onNodeWithText("Zdieľať výsledok").assertDoesNotExist()
         assertTrue(Intents.getIntents().none { it.action == Intent.ACTION_CHOOSER })
     }
@@ -79,7 +79,7 @@ class QuizSharingTest {
             config = QuizConfig(null, "", "multiple", "marathon"),
             questions = List(50) { question }, correctAnswers = 3, incorrectAnswers = 1
         )
-        composeRule.setContent { AS_SZTheme { screen(state) } }
+        composeRule.setContent { AS_SZTheme { SharingTestScreen(state) } }
         composeRule.onNodeWithText("Zdieľať výsledok").performScrollTo().performClick()
         val chooser = Intents.getIntents().single { it.action == Intent.ACTION_CHOOSER }
         val text = chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)!!.getStringExtra(Intent.EXTRA_TEXT)!!
@@ -89,12 +89,15 @@ class QuizSharingTest {
     }
 
     @Test fun missingChooserShowsErrorWithoutLosingResult() {
-        val context = object : ContextWrapper(InstrumentationRegistry.getInstrumentation().targetContext) {
-            override fun startActivity(intent: Intent) { throw ActivityNotFoundException("Test") }
-        }
         composeRule.setContent {
+            val activityContext = LocalContext.current
+            val context = remember(activityContext) {
+                object : ContextWrapper(activityContext) {
+                    override fun startActivity(intent: Intent) { throw ActivityNotFoundException("Test") }
+                }
+            }
             AS_SZTheme {
-                CompositionLocalProvider(LocalContext provides context) { screen(finished()) }
+                CompositionLocalProvider(LocalContext provides context) { SharingTestScreen(finished()) }
             }
         }
         composeRule.onNodeWithText("Zdieľať výsledok").performScrollTo().performClick()

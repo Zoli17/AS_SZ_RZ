@@ -14,6 +14,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -40,9 +42,10 @@ fun ChallengeSection(viewModel: ChallengeViewModel) {
 @Composable
 fun ChallengeCard(state: ChallengeUiState, onRetry: () -> Unit) {
     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("7 dní po sebe", style = MaterialTheme.typography.titleLarge)
-            Text("Každý deň dokonči aspoň jednu hru s úspešnosťou minimálne 80 %.")
+            Text("Každý deň dokonči aspoň jednu hru s úspešnosťou minimálne 80 %.", textAlign = TextAlign.Center)
             when {
                 state.isLoading -> {
                     CircularProgressIndicator()

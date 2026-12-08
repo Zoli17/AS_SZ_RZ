@@ -304,11 +304,12 @@ class QuizQuestionScreenTest {
     }
 
     private fun modelWithQuestions(questions: List<QuizQuestion>) = QuizViewModel(
-        object : QuizDataSource {
+        repository = object : QuizDataSource {
             override suspend fun getCategories() = listOf(TriviaCategory(9, "General Knowledge"))
 
             override suspend fun getQuestions(config: QuizConfig): List<QuizQuestion> = questions
-        }
+        },
+        nowMillis = { 0L }
     )
 
     @Test

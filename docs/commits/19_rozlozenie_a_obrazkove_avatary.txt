@@ -1,0 +1,160 @@
+KROK 19 - JEDNODUCHÉ ROZLOŽENIE A OBRÁZKOVÉ AVATARY
+=================================================
+
+1. ZÁMER
+
+Na pokyn používateľa upravujeme vzhľad pred finálnym odovzdaním.
+Základom sú existujúce Compose komponenty: Column, Row, LazyColumn,
+Text, Button a OutlinedCard. Používame Material 3 a existujúcu farebnú tému.
+Nevzniká vlastný grafický engine, animačný systém ani nová knižnica dizajnu.
+
+2. ZAROVNANIE A ROZMERY
+
+horizontalAlignment = Alignment.CenterHorizontally určuje zarovnanie
+detí v Column. TextAlign.Center určuje zarovnanie riadkov v samotnom texte.
+Sú to dve rôzne úlohy: centrovaný prvok môže obsahovať viac riadkov textu.
+fillMaxWidth() dá prvku dostupnú šírku. widthIn(max = ...) obmedzí
+maximálnu šírku, aby obsah na väčšej obrazovke nebol zbytočne roztiahnutý.
+padding() pridáva vnútorné alebo vonkajšie miesto podľa poradia modifierov.
+Arrangement.spacedBy() vytvára rovnaké medzery medzi prvkami.
+
+V Row používame weight(1f), aby tri možnosti avatara dostali rovnakú šírku.
+Spodný riadok lobby dáva hlavnému tlačidlu väčšiu váhu než návratu.
+Tieto čísla určujú pomer dostupnej šírky, nie počet uložených hodnôt.
+
+3. PROFILEAVATAR.KT A XML OBRÁZKY
+
+profileAvatars je zoznam troch identifikátorov R.drawable:
+avatar_blue, avatar_green a avatar_orange.
+Sú to predpripravené kreslené portréty v Android VectorDrawable XML.
+XML obsahuje farby a cesty tvarov; pri výbere sa nespúšťa algoritmus kreslenia
+v našom Kotlin kóde. Android načíta pripravený zdroj.
+
+ProfileAvatar(avatarId, modifier, contentDescription) je malá Composable
+funkcia s Image. painterResource() načíta príslušný obrázok zo zdrojov.
+getOrElse(avatarId) použije prvý obrázok, ak by ID nebolo platným indexom.
+clip(CircleShape) oreže obrázok do kruhu, size nastaví rozmer.
+Volajúci vie cez modifier zvoliť väčší náhľad alebo menšiu položku výberu.
+contentDescription slúži čítačke obrazovky. Výberové položky majú navyše
+viditeľný názov Avatar 1 až Avatar 3.
+
+Dôležité: ID 0, 1, 2 zostávajú rovnaké. Profil stále ukladá iba avatarId,
+nie celý obrázok. DataStore ani UserProfile sa nemenia a používateľ
+nestratí meno ani voľbu po aktualizácii. Vektorové portréty nahrádzajú emoji.
+Zadanie povoľuje sadu predpripravených avatarov ako alternatívu ku galérii.
+
+4. PROFIL V MAINACTIVITY.KT
+
+ProfileScreen používa vertikálne posúvanie a centrovaný Column.
+Hore je názov, veľký náhľad aktuálne vybraného avatara a pole mena.
+Tri OutlinedCard sú klikateľné možnosti. Kliknutie mení iba lokálne avatarId.
+Rovnako ako doteraz sa profil zapíše až po stlačení Uložiť profil.
+
+BorderStroke nastaví rámik karty. Vybraná karta má výraznejší rámik
+a primaryContainer pozadie. Modifier.semantics { selected = ... }
+označí vybranú možnosť pre prístupnosť a testovanie.
+enabled = !isSaving naďalej blokuje zmenu počas ukladania.
+Podmienka platného mena na tlačidle sa nemení.
+
+5. DOMOV A JEHO KARTY
+
+HomeScreen používa rovnakú ProfileAvatar funkciu ako profil. Zobrazuje
+obrázok, pozdrav bez emoji a centrované tlačidlo Spustiť kvíz.
+ChallengeSection, MarathonRecordSection a NotificationSettingsCard majú
+vyrovnané vnútorné medzery a centrované rozloženie. Texty dlhších popisov
+majú TextAlign.Center. Stavy a udalosti stále dodávajú existujúce ViewModely.
+
+6. POSÚVATEĽNÁ LOBBY
+
+Nastavenia vo funkcii QuizScreen sú teraz v jednom LazyColumn:
+nadpis, náročnosť, typ otázok, režim a kategórie.
+Pri malej výške sa posúva celá táto oblasť, nielen zoznam kategórií.
+Pod ňou zostáva Row s tlačidlami Späť a Začať kvíz.
+
+weight(1f) dá zoznamu zostávajúcu výšku. V Row sú horizontálne vyvážené
+tlačidlá, z ktorých hlavné má väčší priestor. ChoiceRow naďalej používa
+FilterChip, vybranú hodnotu a callback onSelect. Samotné nastavenia
+QuizConfig aj volanie viewModel.startQuiz zostávajú rovnakého významu.
+
+7. OTÁZKA A ODPOVEDE
+
+QuizQuestionScreen zobrazuje hlavičku otázky v samostatnej karte.
+V karte sú poradie, kategória, skóre, zostávajúci čas a znenie otázky.
+Text otázky aj odpovede sú centrované a dlhý obsah sa dá posúvať.
+Šírka obsahu je na veľkom displeji obmedzená, hlavné tlačidlá sú v strede.
+
+LinearProgressIndicator používa progress = { state.timeRemainingSeconds / 15f }.
+Pri pätnástich sekundách je hodnota 1f, pri nule 0f. Je to iba iný pohľad
+na existujúci stav časovača, nevytvára nový časovač ani nepočíta odpovede.
+Výber a zelené/červené vyhodnotenie ďalej používajú existujúce indexy
+a farby CorrectAnswerContainer/IncorrectAnswerContainer.
+
+Výsledok je tiež vo vlastnej karte so štatistikou a zdieľaním.
+Časovač, postup, uloženie a navigačné callbacky ostávajú napojené na
+pôvodné funkcie. V celom kvíze sa mení najmä skladanie a zarovnanie UI.
+
+8. KONTROLA PROJEKTU
+
+Podrobný audit podľa aktuálneho webového zadania je docs/kontrola_zadania.txt.
+Pri kontrole sme zladili neaktuálny názov v teste zdieľania s existujúcim
+MOBV Quiz a odstránili dve nové štýlové upozornenia zmenených komponentov.
+.gitignore dopĺňa generovaný adresár .kotlin/.
+
+Overenie zostavenia a 99 lokálnych testov prešlo. Lint má 0 chýb
+a 21 neblokujúcich upozornení. Živé API vrátilo očakávané kategórie
+a dávky otázok. Všetkých päť nových UI scenárov prešlo v samostatnom behu;
+náhľady profilu a kvízu boli vizuálne skontrolované. Kompletná regresná
+sada sa však zasekáva pri vykresľovacích rámcoch alebo zatváraní aktivity
+(PAUSED namiesto DESTROYED). Presná príčina nie je potvrdená, celú sadu
+preto neoznačujeme ako úspešnú. Podrobnosti sú v audite zadania.
+Pomocné UI testy používajú riadený čas namiesto živého plynutia pätnástich
+sekúnd a pri simulovanej chybe zdieľania zachovávajú kontext aktivity.
+Ide iba o testovacie nastavenia; bežný časovač aplikácie sa nemenil.
+Profil aj pôvodné povolenie/animácie sa zachovali a MainActivity sa po
+testoch spustila úspešne. Náhľady: app/build/outputs/ui_profile.png
+a app/build/outputs/ui_quiz.png (dočasné kontrolné obrázky, nie finálne README).
+Nové UI scenáre kontrolujú zachovanie ID avatarov pri uložení,
+blokovanie pri ukladaní, malý profil, dlhé odpovede a nízku lobby.
+
+9. SCHVÁLENIE
+
+DOPLNENIE DIZAJNU HISTÓRIE A DETAILU
+
+Súbory: HistoryScreen.kt a HistoryDetailScreen.kt.
+Column používa horizontalAlignment = Alignment.CenterHorizontally,
+aby boli jej prvky v strede. TextAlign.Center zarovnáva samotné riadky
+dlhších textov. widthIn(max = 600.dp) obmedzuje šírku obsahu na tablete,
+fillMaxWidth potom vyplní túto dostupnú šírku. Tlačidlo návratu má 360 dp.
+
+História má filtre v OutlinedCard ako prvú položku LazyColumn.
+Preto sa pri nízkej obrazovke dajú odsunúť spolu s výsledkami; riadky
+kategórií a radenia sa ďalej posúvajú vodorovne. Existujúci listState
+uchováva polohu zoznamu pri návrate z detailu a zmena filtra ho vráti hore.
+Kliknutia aj naďalej volajú pôvodné callbacky onSelectCategory,
+onSelectSort a onOpenQuiz; načítanie z Room sa nemenilo.
+
+Karty hier používajú jemnú farbu surfaceContainerLow, väčší nadpis,
+zvýraznené skóre a HorizontalDivider, ktorý kreslí oddeľovaciu čiaru.
+Detail má súhrn v primaryContainer a samostatné karty jednotlivých otázok.
+Odpovede ostávajú zelené/červené podľa pôvodných indexov; texty označení
+Správna odpoveď a Tvoja odpoveď pomáhajú aj bez rozlišovania farieb.
+Farby pochádzajú z MaterialTheme alebo pôvodných farieb odpovedí.
+
+Po doplnení histórie prešlo assembleDebug, zostavenie testovacieho APK
+a lintDebug; finálna úprava čitateľnosti opäť prešla buildom a lintom.
+Na emulátore sa vizuálne skontrolovali filtre, otvorenie uloženého
+výsledku, posúvanie súhrnu až k rozboru otázok a návrat so zachovanou
+polohou histórie. Automatická UI sada sa v tomto doplnení neopakovala.
+Náhľady: app/build/outputs/ui_history.png a ui_history_detail.png.
+
+Používateľ potvrdil správne fungovanie skutočného otáčania na Samsung
+Tab S6 Lite. Na emulátore Android 17 sa zachoval stav, ale opakoval sa
+čierny obraz po rotácii; podrobnosti a hranice overenia sú v audite.
+
+Používateľ potvrdil prejdenie úprav aj ručnú kontrolu a schválil commit
+na 8. 12. 2026 približne o 18:00. Commit obsahuje dizajnové úpravy,
+obrázkové avatary, súvisiace testovacie úpravy a tohto sprievodcu.
+Push týmto krokom nebol vyžiadaný. Predchádzajúci commit 18 (5857ba2)
+zatiaľ nebol pushnutý.
+Odhad funkčného rozsahu ostáva približne 95 %; tento krok zlepšuje UI
+a overuje projekt, nepridáva ďalší povinný funkčný modul.

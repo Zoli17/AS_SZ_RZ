@@ -19,7 +19,7 @@ class QuizShareSummaryTest {
     @Test fun classicTextContainsScoreCategoryModeAndDuration() {
         assertEquals(
             """
-                AS Quiz – môj výsledok
+                MOBV Quiz – môj výsledok
                 Režim: Klasický kvíz
                 Kategória: General Knowledge
                 Skóre: 8/10
