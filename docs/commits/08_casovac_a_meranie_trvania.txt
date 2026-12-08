@@ -1,0 +1,243 @@
+AS_SZ - Krok 08: časovač otázok a meranie trvania
+Spoločne vysvetlené a používateľom schválené na commit
+Stav dokumentu: 6. 12. 2026
+Základ: 3e2685a - Add answer selection, scoring and question progression
+Navrhovaný názov: Add question countdown and quiz duration tracking
+
+1. ČO PRIBÚDA
+
+Každá zobrazená otázka má limit 15 sekúnd. Na obrazovke vidíš zostávajúci
+čas a v posledných piatich sekundách je údaj zvýraznený farbou chyby.
+Načítavanie z internetu časový limit nespotrebúva.
+
+Kliknutie na odpoveď zastaví časovač otázky. Ak limit vyprší, otázka sa
+započíta ako nesprávna, odpovede sa uzamknú a správna možnosť sa zobrazí
+zelenou. Žiadna možnosť sa neoznačí ako používateľov výber, pretože
+používateľ nič včas nevybral. Tlačidlom môže pokračovať alebo dokončiť hru.
+
+Meria sa čas každej odpovede a celkové trvanie hry. V pamäti uchovávame
+milisekundy, na obrazovke zobrazujeme celé sekundy zaokrúhlené nadol.
+Časy jednotlivých odpovedí sú zatiaľ zoznam v stave, pripravený pre budúce
+ukladanie do histórie. Zápis do Room tento krok ešte neobsahuje.
+
+Maratón zatiaľ používa rovnaké odpovedanie s časovačom. Ukončenie maratónu
+pri prvej chybe a dočítavanie dávok sú stále ďalší samostatný krok.
+
+2. KTORÉ SÚBORY PREJDEME
+
+- QuizViewModel.kt: nové časové údaje stavu, hodiny, úloha časovača,
+  začatie otázky, spoločné vyhodnotenie odpovede alebo vypršania limitu.
+- QuizQuestionScreen.kt: oznámenie zobrazenia otázky, odpočet a časové údaje.
+- MainActivity.kt: prepojenie nového callbacku s ViewModelom.
+
+Súbory src/test a src/androidTest slúžia na overenie. Podľa tvojho želania
+ich pri vysvetľovaní preskočíme, pretože nie sú súčasťou bežného APK.
+
+3. NOVÉ VLASTNOSTI QuizUiState
+
+    val timeRemainingSeconds: Int = 15
+    val isTimeExpired: Boolean = false
+    val answerDurationsMillis: List<Long> = emptyList()
+    val elapsedGameMillis: Long = 0
+
+timeRemainingSeconds je číslo od 15 do 0, ktoré zobrazujeme používateľovi.
+isTimeExpired odlišuje vypršaný limit od otázky čakajúcej na odpoveď.
+V oboch prípadoch môže byť selectedOptionIndex null, preto už samotný
+selectedOptionIndex nestačí na rozlíšenie, či je otázka vyhodnotená.
+
+answerDurationsMillis uchováva časy vyhodnotených otázok v ich poradí.
+Long je celočíselný typ s väčším rozsahom ako Int; prípona L v 15_000L
+hovorí Kotlinu, že ide o Long. Zápis 15_000 znamená rovnaké číslo ako 15000.
+elapsedGameMillis uchováva doteraz namerané trvanie celej hry.
+
+    val hasAnswered: Boolean
+        get() = selectedOptionIndex != null || isTimeExpired
+
+Ide o vypočítanú vlastnosť. get() pri čítaní vypočíta výsledok z ostatných
+údajov. Neudržiavame ďalšiu samostatnú hodnotu, ktorá by sa mohla rozísť
+so skutočným výberom. Otázka je vyhodnotená po výbere aj po vypršaní času.
+hasAnswered preto používame na uzamknutie kariet aj povolenie pokračovania.
+
+4. HODINY A SÚKROMNÉ VLASTNOSTI VIEWMODELU
+
+    private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000 }
+
+nowMillis je funkcia bez parametrov, ktorá vráti aktuálnu hodnotu časomery
+v milisekundách. Bežne používa System.nanoTime; delením premeníme nanosekundy
+na milisekundy. Jej začiatok nie je dátum narodenia hry ani kalendárny dátum.
+Zaujíma nás rozdiel dvoch meraní, takže zmena kalendárneho času telefónu
+neposunie priebeh odpočtu. V testoch môžeme odovzdať ovládateľné hodiny.
+
+questionTimerJob je odkaz na korutinu odpočtu, podobne ako questionsJob
+predstavuje úlohu načítavania. questionStartedAtMillis je začiatok aktuálnej
+otázky a gameStartedAtMillis začiatok prvej zobrazenej otázky.
+Hodnota null znamená, že dané meranie ešte nezačalo alebo už bolo zrušené.
+
+    private const val QUESTION_LIMIT_MILLIS = 15_000L
+
+Je to konštanta limitu vo vnútri companion object.
+
+5. PREPOJENIE OBRAZOVKY A VIEWMODELU
+
+QuizQuestionScreen dostáva nový parameter:
+
+    onQuestionDisplayed: () -> Unit
+
+MainActivity odovzdá:
+
+    onQuestionDisplayed = viewModel::onQuestionDisplayed
+
+V obrazovke máme ďalší efekt:
+
+    LaunchedEffect(question, state.currentQuestionIndex, state.isQuizFinished) {
+        if (question != null && !state.isLoadingQuestions &&
+            error == null && !state.isQuizFinished) {
+            onQuestionDisplayed()
+        }
+    }
+
+Tento efekt oznámi ViewModelu, že obrazovka s otázkou vstúpila do kompozície.
+Spúšťa sa pri zmene otázky, indexu alebo dokončenia. Zostávajúci čas nie je
+jeho kľúč, preto každé prekreslenie odpočtu nezačína nových 15 sekúnd.
+Pôvodný LaunchedEffect pre posun zoznamu na začiatok zostáva samostatný.
+
+6. onQuestionDisplayed
+
+Funkcia najskôr odmietne začať meranie, ak chýba hra alebo otázka, načítava
+sa obsah, nastala chyba, hra skončila, otázka je vyhodnotená alebo už beží
+jej časovač. To chráni čas aj pri opakovanom oznámení z obrazovky.
+
+    val startedAt = nowMillis()
+    questionStartedAtMillis = startedAt
+    if (gameStartedAtMillis == null) gameStartedAtMillis = startedAt
+
+Čas celej hry sa začne iba pri prvej otázke. Ďalšie otázky majú vlastný
+začiatok, ale nepremenia začiatok celej hry.
+
+7. KORUTINA ODPOČTU
+
+Vo viewModelScope.launch beží slučka while (true). Zistí aktuálny čas,
+vypočíta rozdiel od startedAt a odpočíta ho od limitu.
+
+    val remainingMillis =
+        (QUESTION_LIMIT_MILLIS - (now - startedAt)).coerceAtLeast(0)
+
+coerceAtLeast(0) zabráni zápornému zostávajúcemu času. Nepočítame iba
+„každú sekundu odober 1“, pretože korutina sa niekedy môže zobudiť neskôr.
+Pri každom prebudení vychádzame z merania hodín.
+
+    ((remainingMillis + 999) / 1_000).toInt()
+
+Tým dostaneme celé zostávajúce sekundy zaokrúhlené nahor. Napríklad
+14 200 ms zobrazíme ako 15 s, 14 000 ms ako 14 s a 0 ms ako 0 s.
+Číslo 0 preto znamená skutočne vyčerpaný limit.
+
+    delay(minOf(100L, remainingMillis))
+
+Korutina počká najviac 100 ms bez blokovania hlavného vlákna. minOf vyberie
+menšie číslo, aby posledné čakanie nepresiahlo zostávajúci čas.
+Pri nule zavolá completeQuestion(null, true) a break ukončí slučku.
+Stav sa aktualizuje približne desaťkrát za sekundu; UI zobrazuje celé sekundy.
+
+8. SPOLOČNÉ VYHODNOTENIE completeQuestion
+
+selectAnswer overí platný index a zavolá completeQuestion(index, false).
+Korutina pri vypršaní volá completeQuestion(null, true).
+Obe cesty preto používajú jedno miesto pre skóre, čas a uzamknutie.
+
+Funkcia odmietne zmenu pri chýbajúcej otázke, nezačatom meraní, načítavaní,
+chybe, dokončenej hre alebo už vyhodnotenej otázke.
+
+    val duration = (now - startedAt).coerceIn(0L, QUESTION_LIMIT_MILLIS)
+    val expired = timedOut || now - startedAt >= QUESTION_LIMIT_MILLIS
+    val isCorrect = !expired && optionIndex == question.correctOptionIndex
+
+coerceIn obmedzí uložený čas na interval od 0 do 15 000 ms. Aj keby sa
+korutina zobudila neskoro, otázka nebude mať zaznamenaný dlhší časový limit.
+expired preverí hodiny aj pri kliknutí: odpoveď po 15 sekundách neuznáme,
+ani keď sa korutina odpočtu ešte nestihla znovu vykonať.
+
+Po stopQuestionTimer vytvoríme cez copy nový stav. Pri vypršaní zostane
+selectedOptionIndex null, isTimeExpired bude true a zvýšime nesprávne.
+Inak zaznamenáme index a vyhodnotíme správnosť rovnako ako v kroku 07.
+
+    answerDurationsMillis = it.answerDurationsMillis + duration
+
+Operátor + vytvorí zoznam obsahujúci pôvodné časy a nový čas na konci.
+Pôvodný zoznam ani starý stav nemeníme. Jeden čas patrí jednej otázke.
+
+9. ZOBRAZENIE A POKRAČOVANIE
+
+Obrazovka teraz používa state.hasAnswered. Pri vypršaní preto odhalí
+správnu možnosť zelenou a vypne karty, hoci selectedOptionIndex je null.
+Zobrazí správu „Čas vypršal. Otázka sa počíta ako nesprávna.“
+
+Čas odpovede získame cez answerDurationsMillis.lastOrNull(). Zoznam môže
+byť prázdny, preto používame bezpečné získanie poslednej položky.
+Celkové trvanie zobrazujeme v dokončenom kvíze.
+
+nextQuestion povoľuje pokračovanie podľa hasAnswered, teda aj po limite.
+Pri novej otázke nastaví isTimeExpired na false a zostávajúci čas na 15.
+Meranie ďalšej otázky sa opäť začne až oznámením jej zobrazenia.
+
+10. ČO ZNAMENÁ CELKOVÉ TRVANIE
+
+Meria sa od zobrazenia prvej otázky do kliknutia na „Dokončiť kvíz“.
+Zahŕňa aj čas čítania vyhodnotenia medzi otázkami. Súčet časov odpovedí
+sa preto nemusí rovnať celkovému trvaniu hry. Načítanie prvých otázok
+pred zobrazením do celkového trvania nezapočítavame.
+
+Po odpovedi sa čas otázky zastaví. Celkové trvanie sa znovu prepočíta pri
+ďalšej otázke alebo dokončení, hoci počas čítania vyhodnotenia netiká UI.
+Konečný výsledok po dokončení už nerastie.
+
+11. RUŠENIE A ŽIVOTNOSŤ
+
+stopQuestionTimer volá cancel(), odstráni odkaz na úlohu a vynuluje začiatok
+otázky. Voláme ho po vyhodnotení, pri novej hre a pri návrate do lobby.
+Pri novej hre a návrate nulujeme aj časy v stave a začiatok celej hry.
+
+Časovač patrí ViewModelu, preto sa pri bežnom prekreslení alebo otočení
+obrazovky nezačne odznova. Zostávajúci limit sa počíta z hodín, takže
+oneskorené vykonanie korutiny neudelí ďalších 15 sekúnd.
+viewModelScope automaticky ruší svoje úlohy pri zániku ViewModelu.
+
+Po ukončení procesu aplikácie sa rozohratý kvíz neobnovuje. Profil zostáva
+samostatne uložený v DataStore. Trvalé výsledky a história prídu s Room.
+
+12. OVERENIE
+
+Overené 6. 12. 2026:
+- assembleDebug: úspešné zostavenie debug APK.
+- testDebugUnitTest: všetkých 22 testov QuizViewModel prešlo bez chyby,
+  vrátane 7 nových kontrol časovača a merania trvania.
+- compileDebugAndroidTestKotlin: testy obrazovky sa úspešne skompilovali,
+  vrátane nového scenára vypršania času.
+- git diff --check: bez chýb whitespace.
+Testy obrazovky sa pri tomto kroku iba kompilujú; neinštalujeme testovací
+APK do používateľovho emulátora. Preto tu netvrdíme, že prešli na zariadení.
+
+Manuálny scenár:
+1. Začni klasický kvíz, počas načítavania ešte nesmie bežať odpočet otázky.
+2. Pri otázke počkaj na zníženie času a vyber odpoveď: odpočet sa zastaví.
+3. Prejdi ďalej: nová otázka začne s limitom 15 sekúnd.
+4. Neodpovedaj: pri nule sa zvýši nesprávne iba raz, možnosti sa uzamknú.
+5. Over zelené označenie správnej odpovede a možnosť pokračovať.
+6. Vráť sa do nastavení a začni znova: časy aj počítadlá sú nové.
+7. Dokonči hru: súhrn zobrazuje trvanie a po dokončení sa už nemení.
+
+13. NÁŠ VÝKLAD A SCHVÁLENIE
+
+Prešli sme nové vlastnosti stavu, vypočítané hasAnswered, callback zobrazenia,
+hodiny a Job, slučku s delay, spoločné vyhodnotenie a nulovanie.
+Výklad prebiehal po malých blokoch s kontrolnými otázkami.
+Používateľ schválil commit 6. 12. 2026 po dokončení vysvetlenia.
+Použije sa aktuálny dátum commitu. Push zatiaľ nebol schválený.
+
+14. ODHAD POSTUPU V ZADANÍ
+
+Pred týmto krokom približne 40 %, po ňom približne 45 %.
+Prírastok predstavuje asi 5 percentuálnych bodov: časový limit otázok,
+vypršanie limitu a meranie času otázok aj celej hry.
+Ide o orientačný odhad funkčného rozsahu, nie záruku bodového hodnotenia.
+Rôzne commity môžu mať rozdielne veľký prínos k dokončeniu zadania.

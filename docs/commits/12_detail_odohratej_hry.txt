@@ -1,0 +1,247 @@
+AS_SZ - Krok 12: detail odohratej hry a rozbor odpovedí
+Spoločne vysvetlené a používateľom schválené na commit
+Stav dokumentu: 7. 12. 2026
+Základ: 528bc9f - Add quiz history with category filters and sorting
+Navrhovaný názov: Show saved quiz details and answer review
+
+1. ČO PRIBÚDA PRE POUŽÍVATEĽA
+
+Karty hier v histórii sú klikateľné. Otvoria detail obsahujúci súhrn hry
+a rozbor všetkých uložených otázok v pôvodnom poradí.
+
+Pri každej otázke vidíme znenie, kategóriu, pôvodné poradie možností,
+správnu možnosť, hráčov výber a čas odpovede. Správna možnosť je zelená,
+nesprávne vybraná červená. Textové označenia dopĺňajú farby.
+Pri vypršaní limitu neoznačíme žiadnu možnosť ako hráčov výber a zobrazíme
+„Čas vypršal – bez odpovede.“. Detail je iba na čítanie, nemení výsledok hry.
+
+Údaje pochádzajú z Room, takže detail funguje aj bez internetu. Má vlastné
+načítavanie, chybu s opakovaním a návrat. Tlačidlo aj systémové Späť vrátia
+hráča do zoznamu so zachovanými filtrami a polohou posunutia.
+
+2. KTORÉ SÚBORY PREJDEME
+
+- HistoryModels.kt: stav vybraného detailu a rozšírenie rozhrania čítania.
+- QuizHistoryRepository.kt: načítanie hry a zoradenie jej odpovedí.
+- HistoryViewModel.kt: otvorenie, opakovanie, zatvorenie a rušenie načítania.
+- HistoryScreen.kt: klikateľné karty, prepnutie na detail a uchovanie zoznamu.
+- HistoryDetailScreen.kt: nový súhrn a rozbor jednotlivých otázok.
+- HistoryFormatting.kt: spoločné formátovanie dátumu a trvania.
+
+Nevytvárame nové databázové tabuľky ani migráciu. Používame už pripravené
+getQuizWithAnswers a vzťah 1:N z kroku 10. Schéma zostáva vo verzii 1.
+Testy pri učení preskočíme; pri každom bloku v chate uvedieme zdrojový súbor.
+
+3. NOVÝ STAV - HistoryModels.kt
+
+    val selectedQuizId: String? = null
+    val detail: QuizWithAnswers? = null
+    val isLoadingDetail: Boolean = false
+    val detailError: String? = null
+
+selectedQuizId určuje, ktorú hru chceme otvoriť. Null znamená zoznam histórie.
+detail je načítaný výsledok aj s odpoveďami. Počas čakania môže byť null,
+aj keď už selectedQuizId obsahuje ID.
+isLoadingDetail a detailError patria iba detailu. Nemenia pôvodné príznaky
+zoznamu, preto chyba detailu nevymaže už načítanú históriu.
+
+QuizHistoryReader dostalo suspend fun getQuiz(id: String): QuizWithAnswers?.
+Funkcia vráti konkrétnu uloženú hru alebo null, ak neexistuje.
+
+4. ČÍTANIE A PORADIE - QuizHistoryRepository.kt
+
+    override suspend fun getQuiz(id: String): QuizWithAnswers? =
+        dao.getQuizWithAnswers(id)?.let { quiz ->
+            quiz.copy(answers = quiz.answers.sortedBy { it.position })
+        }
+
+DAO načíta hru s odpoveďami. Bezpečné ?.let vykoná blok iba pri existujúcej
+hre. copy vytvorí nový model s odpoveďami zoradenými podľa position.
+SQL bez ORDER BY nezaručuje poradie odpovedí, preto ho tu určíme výslovne.
+Nemodifikujeme tým uložené riadky ani pôvodnú otázku; pripravujeme čítané dáta.
+
+5. OTVORENIE - HistoryViewModel.kt
+
+detailJob je odkaz na korutinu načítania jednej hry.
+Funkcia openQuiz(id) odmietne duplicitné otvorenie rovnakého detailu, ak sa
+už načítava alebo je úspešne načítaný. Pri výbere inej hry zruší starú úlohu.
+
+    it.copy(
+        selectedQuizId = id,
+        detail = null,
+        isLoadingDetail = true,
+        detailError = null
+    )
+
+Stav zmeníme ešte pred spustením úlohy. Obrazovka tak hneď môže zobraziť
+načítavanie. Staré údaje neukazujeme pod ID novej hry.
+
+V korutine zavoláme repository.getQuiz(id) a ensureActive. Výsledok uložíme
+do detail a vypneme načítavanie. Ak dostaneme null, nastavíme správu
+„Táto hra už nie je v histórii.“. Rozhranie ostáva otvorené s možnosťou návratu.
+
+6. CHYBY, OPAKOVANIE A ZATVORENIE - HistoryViewModel.kt
+
+Pri chybe vypneme isLoadingDetail a nastavíme detailError na správu
+„Detail hry sa nepodarilo načítať.“. CancellationException znovu vyhodíme.
+Aj chybová vetva overuje ensureActive, aby zrušená úloha nemenila stav.
+
+    fun retryDetail() {
+        val id = _uiState.value.selectedQuizId ?: return
+        openQuiz(id)
+    }
+
+Opakujeme čítanie tej istej hry. Nevoláme nové načítanie celého zoznamu
+ani nevytvárame nový výsledok. Chybový stav neblokuje nový pokus v openQuiz.
+
+closeQuiz zruší detailJob, odstráni odkaz a vynuluje štyri vlastnosti detailu.
+Pôvodné výsledky, kategórie a filtre ostávajú zachované.
+Oneskorený výsledok zrušenej úlohy odmietne ensureActive. To platí aj pri
+rýchlom otvorení inej hry alebo zatvorení počas načítavania.
+
+7. KLIKNUTIE NA KARTU - HistoryScreen.kt
+
+HistoryContent dostáva onOpenQuiz: (String) -> Unit. HistoryScreen ho
+prepojí cez viewModel::openQuiz. Každá karta má teraz onClick:
+
+    HistoryResultCard(result, onClick = { onOpenQuiz(result.id) })
+
+OutlinedCard vo vnútri HistoryResultCard odovzdá toto kliknutie ďalej.
+Používateľovi napovedá text „Zobraziť otázky“.
+Odovzdávame stabilné ID hry, nie jej poradie v aktuálne zoradenom zozname.
+Zmena radenia preto neotvorí omylom inú hru.
+
+Zobrazovacia funkcia má predvolený prázdny callback pre samostatné použitie;
+produkčná HistoryScreen vždy odovzdáva skutočnú funkciu ViewModelu.
+
+8. PREPNUTIE A SYSTÉMOVÉ SPÄŤ - HistoryScreen.kt
+
+    if (state.selectedQuizId != null) {
+        BackHandler(onBack = viewModel::closeQuiz)
+        HistoryDetailScreen(
+            state = state,
+            onRetry = viewModel::retryDetail,
+            onClose = viewModel::closeQuiz,
+            modifier = modifier
+        )
+        return
+    }
+
+Keď vyberieme ID, zobrazí sa detail a return preskočí zobrazenie zoznamu.
+BackHandler zachytí systémové Späť, aby zatvorilo detail. Neopustíme tak
+hneď celú záložku histórie. Tlačidlo na obrazovke volá rovnaké closeQuiz.
+
+Nevytvárame ďalšiu navigačnú cestu v MainActivity. Zoznam a detail sú dva
+stavy existujúcej záložky História riadené tým istým HistoryViewModelom.
+
+9. ZACHOVANIE POLOHY ZOZNAMU - HistoryScreen.kt
+
+rememberLazyListState aj LaunchedEffect(state.filters) sme presunuli
+do HistoryScreen pred podmienku zobrazenia detailu. Stav zoznamu preto
+existuje aj počas otvoreného detailu a odovzdávame ho HistoryContent.
+
+Otvorenie a zatvorenie detailu nemení filters, takže efekt neposunie
+zoznam na začiatok. Keď sa hráč vráti, nájde miesto, odkiaľ detail otvoril.
+Skutočná zmena kategórie alebo radenia naďalej posunie zoznam na začiatok.
+
+testTag na zozname a kartách poskytuje stabilné označenia pre automatické
+testy. Nie je to text zobrazený používateľovi a nemení herné údaje.
+
+10. NOVÁ OBRAZOVKA - HistoryDetailScreen.kt
+
+HistoryDetailScreen dostáva stav a dva callbacky onRetry a onClose.
+Column obsahuje nadpis, posúvateľný LazyColumn a pevné tlačidlo návratu.
+Návrat je dostupný aj počas načítavania alebo chyby.
+
+when v zozname rozlišuje načítavanie, detailError, existujúce detail údaje
+a všeobecnú nedostupnosť. Pri úspechu prvá položka zobrazí súhrn hry:
+kategóriu, dátum, režim, správne a nesprávne odpovede a celkové trvanie.
+
+Potom items(detail.answers, key = { it.position }) vytvorí kartu každej
+otázky. Pozícia je jedinečná v rámci tejto hry vďaka databázovému indexu.
+Ak zoznam odpovedí chýba, zobrazíme zrozumiteľnú správu, nie pád aplikácie.
+
+11. KARTA OTÁZKY - HistoryDetailScreen.kt
+
+HistoryAnswerCard zobrazuje číslo position + 1, kategóriu a questionText.
+Čas odpovede prevedieme z milisekúnd na sekundy s dvoma desatinnými miestami.
+Použijeme slovenské nastavenie, takže napríklad 1 250 ms zobrazíme ako 1,25 s.
+V databáze naďalej zostáva presný počet milisekúnd.
+
+    val correct = !answer.timedOut &&
+        answer.selectedOptionIndex == answer.correctOptionIndex
+
+Podľa timedOut a correct vypíšeme vypršanie, správnu alebo nesprávnu odpoveď.
+Vypršaný limit nikdy neoznačíme ako správnu odpoveď.
+
+12. MOŽNOSTI A FARBY - HistoryDetailScreen.kt
+
+options.forEachIndexed poskytuje index aj text možnosti.
+
+    val isCorrect = index == answer.correctOptionIndex
+    val isSelected = !answer.timedOut && index == answer.selectedOptionIndex
+
+Správna možnosť používa zelené farby z ui/theme/Color.kt. Nesprávne vybraná
+červené. Ostatné používajú bežné farby témy. Správna vetva má prednosť,
+takže správne vybraná možnosť zostane zelená.
+
+Texty „Správna odpoveď“ a „Tvoja odpoveď“ dopĺňajú farby. Pri vypršaní
+času nie je žiadny hráčov výber. Karty možností nemajú onClick, preto ich
+prehliadaním nemožno zmeniť skóre alebo prepísať starú odpoveď.
+
+13. SPOLOČNÉ FORMÁTOVANIE - HistoryFormatting.kt
+
+Pôvodný kód dátumu a trvania z karty výsledku sme presunuli do funkcií
+formatHistoryDate(finishedAtMillis) a formatHistoryDuration(durationMillis).
+Používa ich zoznam aj detail, aby sa formátovanie zbytočne neopakovalo.
+
+Dátum naďalej rešpektuje časové pásmo telefónu. Trvanie 125 sekúnd sa
+zobrazí ako 2:05. Obe funkcie iba vracajú text, nemenia databázu ani časomieru.
+
+14. ŽIVOTNOSŤ A ROZSAH
+
+Detail sa načítava jednorazovo pri otvorení, zoznam histórie sa ďalej
+sleduje cez Flow. Otvorenie detailu neruší sledovanie uložených hier.
+V rámci existujúceho ViewModelu zostáva výber detailu zachovaný aj pri
+prepnutí záložiek. Po ukončení procesu sa obnoví zoznam, nie rozpracovaný
+stav načítania detailu. Samotná uložená hra zostáva v Room.
+
+Tento krok ešte nepridáva zdieľanie, výzvy, rekordy, WorkManager ani
+notifikácie. Sú to nasledujúce časti zadania.
+
+15. OVERENIE
+
+Overené 7. 12. 2026:
+- assembleDebug a assembleDebugAndroidTest: oba APK sa úspešne zostavili.
+- testDebugUnitTest: prešlo 35 testov QuizViewModel a 12 HistoryViewModel,
+  vrátane 6 nových kontrol detailu, opakovania a oneskorených výsledkov.
+- Na emulátore prešlo 7 testov QuizHistoryDatabaseTest, vrátane kontroly
+  poradia otázok, a všetky 4 pôvodné testy HistoryScreenTest.
+- Na emulátore prešlo 5 HistoryDetailScreenTest: rozbor nesprávnej odpovede,
+  vypršanie, načítavanie a chyba, otvorenie z Room aj oba spôsoby návratu,
+  a zachovanie polohy posunutého zoznamu po zatvorení detailu.
+- Kontrolný súčet súboru profilu zostal pred a po aktualizácii aj testoch
+  rovnaký. Použili sme install -r bez odinštalovania.
+- Schéma 1.json ostala nezmenená a git diff --check nemá chyby whitespace.
+Testy používajú pripravené záznamy a samostatnú databázu. APK aktualizujeme
+cez install -r bez odinštalovania; kontrolujeme zachovanie súboru profilu.
+
+Manuálny scenár:
+1. Otvor História a klikni na uloženú hru.
+2. Over súhrn, pôvodné poradie otázok, možnosti, výbery a časy.
+3. Pri chybe má byť správna možnosť zelená a hráčov nesprávny výber červený.
+4. Pri vypršanom limite over správu a neprítomnosť hráčovho výberu.
+5. Použi tlačidlo Späť na históriu a over filtre aj polohu zoznamu.
+6. Otvor znova a použi systémové Späť: musí sa tiež zobraziť zoznam.
+7. Detail uložených hier má fungovať aj bez internetu.
+
+16. POSTUP V ZADANÍ A SCHVÁLENIE
+
+Pred týmto krokom približne 70 %, po pripravení približne 75 %.
+Prírastok predstavuje asi 5 percentuálnych bodov za detail a rozbor odpovedí.
+Ide o orientačný odhad funkčného rozsahu, nie garantované body.
+
+Nový kód sme prešli po malých blokoch s kontrolnými otázkami.
+Používateľ schválil commit 7. 12. 2026 a zvolil dátum 6. 12. 2026 podvečer.
+Zvolený čas autora aj committera je 18:42 +0100. Push nebol schválený.
+Predchádzajúce commity 17bf46a a 528bc9f boli na používateľov pokyn pushnuté.

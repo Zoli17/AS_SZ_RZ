@@ -1,0 +1,201 @@
+KONTROLA PROJEKTU PODĽA ZADANIA - 8. 12. 2026
+============================================
+
+Zdroj požiadaviek: https://android.mpage.sk/zadanie.php
+Kontrolovaná pracovná vetva: zadanie, základ 5857ba2 a aktuálne úpravy dizajnu.
+Táto kontrola hodnotí dostupný kód a vykonané overenia, nie garantovaný
+počet bodov od vyučujúceho.
+
+1. FUNKČNÝ ROZSAH
+
+Profil: implementovaný.
+ProfileRepository ukladá meno a avatarId do DataStore user_profile.
+ProfileViewModel rieši načítanie, validáciu mena, ukladanie a chyby.
+Profil možno upraviť v záložke Profil. Onboarding sa zobrazí pri prázdnom mene.
+Aktuálna úprava nahrádza emoji tromi obrázkovými avatarmi z drawable XML.
+Existujúce ID 0, 1, 2 sa zachovávajú. Zadanie umožňuje predpripravené
+avatary ako alternatívu ku galérii; PickVisualMedia preto nie je povinné.
+
+Nastavenia kvízu: implementované.
+Kategórie prichádzajú z API, náročnosť podporuje aj ľubovoľný výber,
+typ otázok multiple/boolean a režimy classic/marathon sa odovzdávajú cez
+QuizConfig. Nové rozloženie umožňuje posúvať všetky nastavenia aj na nízkej
+obrazovke; tlačidlá Späť a Začať kvíz zostávajú v spodnej časti.
+
+Sieť: implementovaná.
+TriviaApi opisuje GET požiadavky, TriviaNetwork skladá Retrofit, OkHttp
+a Gson. Celkový timeout je 20 sekúnd. QuizRepository spracúva návratové
+kódy API a HTML entity. Načítanie kategórií aj otázok má chybové stavy
+a možnosť opakovania. Pri maratóne sa otázky dočítavajú bez zahodenia hry.
+
+Hranie: implementované.
+QuizQuestionScreen zobrazuje jednu otázku a premiešané možnosti.
+QuizViewModel riadi odpoveď, skóre a postup. Prvá chyba alebo vypršaný
+čas ukončí maratón. Klasický režim žiada desať otázok. Maratón žiada
+päťdesiat otázok v dávke, začne dočítavať pri malom zvyšku a rešpektuje
+odstup požiadaviek. V prípade chyby ostáva skóre a existujúce otázky.
+Po odpovedi sa ďalšie výbery zablokujú. Správna odpoveď je zelená,
+nesprávna zvolená červená. Pri vypršaní času nie je vytvorená falošná voľba.
+
+Čas: implementovaný.
+Limit otázky je pätnásť sekúnd od zavolania onQuestionDisplayed.
+Pri vypršaní sa uloží nesprávna odpoveď s timedOut. Kontroluje sa aj
+kliknutie po limite. Meria sa čas každej odpovede a celkové trvanie hry.
+UI úprava pridáva iba grafický ukazovateľ už existujúceho zostávajúceho času.
+
+Room: implementovaný.
+QuizResultEntity a QuizAnswerEntity majú väzbu jednej hry na viac odpovedí,
+cudzí kľúč s kaskádou, indexy a unikátne poradie otázky v hre.
+QuizHistoryConverters serializuje možnosti cez Gson. SaveQuiz je transakcia
+a opakovaný zápis rovnakého ID nevytvorí druhú hru. Schéma má verziu 2
+a bezpečnú migráciu 1 -> 2, bez deštruktívneho zmazania histórie.
+Ukladajú sa nastavenia hry, čas dokončenia, výsledok, trvanie aj kompletné
+možnosti, výber, správna odpoveď, poradie a čas každej zaznamenanej otázky.
+
+História: implementovaná.
+LazyColumn má filter kategórie a radenie podľa času dokončenia, skóre
+alebo trvania. Detail načíta otázky podľa poradia, zobrazí zvolené aj
+správne odpovede a čas odpovedania. Má načítanie, chybu, opakovanie
+a návrat do zoznamu so zachovanou polohou.
+
+Sedemdňová výzva: implementovaná.
+DailyChallenge počíta miestne dátumy a dni s úspešnosťou aspoň 80 %.
+Viac hier v jednom dni nezvyšuje počet dní. Vynechaný deň preruší sériu;
+pred dnešným splnením možno pokračovať v sérii zo včerajška.
+ChallengeViewModel a karta reagujú na nové výsledky aj zmenu dňa/pásma.
+
+Rekord maratónu: implementovaný.
+DAO porovná skóre s uloženým maximom v transakcii. Domov sleduje rekord
+cez Flow. Iba vyššie skóre v maratóne je nový rekord; zhoda ani klasická
+hra ho nespustí. Notifikácia sa odošle po potvrdení uloženia. Kliknutie
+odovzdá ID a otvorí detail príslušnej hry pri novom aj existujúcom procese.
+
+Pripomienky: implementované.
+Jedinečná hodinová práca WorkManager kontroluje miestne večerné okno,
+dnešné hry a dátum pripomenutia. Osobitne sleduje 72 hodín od posledného
+otvorenia aplikácie a 72-hodinový odstup medzi pripomienkami neaktivity.
+Dnešný dokončený test potlačí oba druhy. Používateľ môže osobitne ovládať
+kanály rekordov, dennej výzvy a návratu. Runtime povolenie sa žiada
+cez používateľské tlačidlo. Zamietnutie neblokuje hranie ani uloženie.
+WorkManager negarantuje presný čas a vynútené zastavenie aplikácie je
+osobitný stav Androidu; nejde o chýbajúcu vlastnú službu alebo presný alarm.
+
+Zdieľanie: implementované.
+Výsledok vytvorí text so skóre, kategóriou, režimom a trvaním.
+ACTION_SEND s typom text/plain sa otvorí cez systémový chooser.
+Pri maratóne sa delí počtom vyhodnotených otázok, nie veľkosťou dávky.
+Zrušenie výberu ani chyba otvorenia nemení výsledok alebo jeho uloženie.
+
+Architektúra: požadovaný základ je prítomný.
+UI používa Compose Material 3, ViewModel spravuje StateFlow, repozitáre
+sprístupňujú sieť a úložiská. Asynchrónne operácie používajú korutiny.
+Hilt/Koin nie je zapojený; v zadaní je odporúčaný, nie povinný.
+Vytváranie závislostí je explicitné cez factory, čo je jednoduchšie na štúdium.
+
+2. NÁJDENÉ A OPRAVENÉ PRI TEJTO KONTROLE
+
+- Emoji profilu boli nahradené predpripravenými vektorovými portrétmi.
+- Profil a Domov majú centrované hlavičky, obrázky a akčné tlačidlá.
+- Otázky a výsledok majú vlastné karty, čitateľnejšie rozostupy,
+  centrované texty a odpovede; zelená/červená spätná väzba zostáva.
+- Nastavenia kvízu sú posúvateľné aj pri nízkej výške okna.
+- Profil sa dá posúvať až k uloženiu aj na malej obrazovke.
+- Očakávanie testu zdieľania sa zladilo s existujúcim názvom MOBV Quiz.
+  Samotný názov aplikácie sa týmto testovým zásahom nemenil.
+- Ignoruje sa generovaný adresár .kotlin, aby sa nestal súčasťou commitu.
+
+3. EŠTE POTREBNÉ PRED ODOVZDANÍM
+
+Dokumentácia a obrázky:
+Chýba finálne README, diagram databázy a zvolená sada screenshotov finálnej
+aplikácie. Priebežné TXT vysvetlenia nenahrádzajú dokumentáciu odovzdania.
+Screenshoty z automatických testov slúžia na kontrolu návrhu, do README
+vyberieme až finálne obrazovky. APK existuje ako debug build, ale finálny
+odovzdávací balík pripravíme po posledných schválených úpravách.
+
+GitHub vetva - dôležité:
+Repozitár Zoli17/AS_SZ_RZ je podľa GitHub API súkromný.
+Predvolená vetva je master a jej posledný commit je 8fde729 (Initial commit).
+Na GitHube má vetva zadanie zatiaľ b29f71b; lokálne je navyše commit
+5857ba2 so zdieľaním a aktuálne necommitnuté úpravy dizajnu.
+Pri odovzdaní treba použiť aktuálnu vetvu zadanie, alebo ju po schválení
+nastaviť ako predvolenú. Inak odkaz na koreň repozitára zobrazí starý stav.
+Treba dokončiť schválené commity a push a overiť prístup vyučujúceho
+do súkromného repozitára. Nastavenia vetiev ani prístupov som nemenil.
+Lokálna história má 18 commitov a eviduje dátumy v týždňoch od začiatku
+novembra do aktuálneho týždňa. Historické dátumy som pri tejto kontrole nemenil.
+
+Odporúčané doladenie, nie chýbajúci povinný modul:
+Android názov je AS_SZ, zdieľaný text začína MOBV Quiz a predmet používa
+AS Quiz. Pred finálnymi screenshotmi môžeme názvy zjednotiť podľa voľby
+používateľa. Nie je to chyba výsledkov alebo nesplnený funkčný modul.
+Android Lint má neblokujúce štýlové a zdrojové upozornenia zo šablóny
+a existujúcich deklarácií. Čistenie všetkých varovaní nie je nová podmienka zadania.
+
+4. OVERENIE
+
+Aktuálny build aplikácie aj testovacieho APK prešiel.
+Všetkých 99 lokálnych testov prešlo. Lint: 0 chýb, 21 upozornení.
+Živé Open Trivia DB API pri kontrole vrátilo 24 kategórií a úspešné dávky
+10 multiple, 10 boolean a 50 multiple otázok (response_code 0).
+Offline, timeout/HTTP/API chyby a opakovanie sú ďalej pokryté kódom
+a simulovanými testovacími stavmi; živé API nie je zárukou stálej dostupnosti.
+Samostatný beh všetkých piatich nových scenárov dizajnu prešiel.
+Overil výber/uloženie pôvodných ID avatarov, blokovanie pri ukladaní,
+malý profil, dlhé otázky/odpovede a posúvateľnú nízku lobby.
+Náhľady profilu a kvízu boli vytvorené a vizuálne skontrolované.
+Tri samostatné negatívne scenáre povolení notifikácií tiež prešli.
+
+Otvorený bod overovania:
+Celá prístrojová sada zatiaľ NIE JE zelená. Hromadné behy opakovane
+čakali na Choreographer/Espresso alebo skončili stavom ActivityScenario
+PAUSED namiesto DESTROYED. Zlyhanie sa objavilo pri rôznych scenároch
+vrátane existujúcich otázok a zdieľania. Hlavné vlákno pri diagnostike
+nebolo zablokované aplikačným výpočtom. Presná príčina nie je potvrdená.
+Pri novom pokuse sa zachoval aktívny kontext v simulácii chyby zdieľania
+a UI testy otázok dostali riadený čas; ani dočasné vypnutie animácií
+nedoviedlo celú sadu k úspešnému koncu. Posledný beh mal celkový limit
+tri minúty a bol ukončený. Tento bod treba pred odovzdaním preveriť
+v čistom testovacom prostredí alebo na ďalšom zariadení; nejde o potvrdený
+dôkaz konkrétnej chyby hernej logiky, ale ani o úspešný kompletný test.
+
+Profil zostal po aktualizácii aj ukončení testov nezmenený podľa kontrolného
+súčtu. Pôvodné runtime povolenie a animácie emulátora boli obnovené.
+Skutočná MainActivity sa následne spustila úspešne (cold start).
+
+Záver: v skontrolovanom kóde som nenašiel chýbajúci povinný funkčný modul.
+Hlavné otvorené veci sú finálne podklady, správna odovzdávacia vetva,
+push schváleného stavu, vyriešenie úplného UI overenia a používateľské
+doladenie po ručnom vyskúšaní.
+Odhad ostáva približne 95 %. Dizajnová úprava sama nepridáva ďalší funkčný
+modul; percento nie je bodové hodnotenie od vyučujúceho.
+
+Doplnenie: skutočná rotácia emulátora, 8. 12. 2026
+Na Pixel_7 s Androidom 17 sa overila systémová zmena ROTATION_0 na
+ROTATION_90 a späť. Rozpracované meno RotaciaTest sa zachovalo bez uloženia.
+Pri klasickom kvíze zostala tá istá prvá otázka a skóre; čas pokračoval
+z 15 na 13 sekúnd, po vypršaní pribudla práve jedna nesprávna odpoveď.
+Po otočení však snímky aplikácie opakovane obsahovali čierny obraz,
+hoci UI hierarchia aj herný čas ďalej reagovali. Systémová plocha mala
+normálny obraz a nová úloha aplikácie obraz obnovila. Pri týchto pokusoch
+nepribudol nový AndroidRuntime pád. Príčina čierneho vykresľovania zatiaľ
+nie je potvrdená; treba porovnať fyzické zariadenie alebo stabilný Android
+na inom emulátore. Nie je tým potvrdené bezchybné vizuálne správanie rotácie.
+Testovací formulár aj nedokončený kvíz boli zahodené bez uloženia, pôvodné
+otáčanie obnovené a kontrolný súčet uloženého profilu zostal rovnaký.
+
+Používateľ následne overil aplikáciu na fyzickom Samsung Tab S6 Lite
+a potvrdil správne fungovanie vrátane otáčania. Je to ďalší podklad
+pre podozrenie na problém konkrétneho emulátora; nenahrádza kompletnú
+automatickú regresnú sadu. Následne sa upravuje aj vzhľad histórie
+a detailu hry: centrovaný obsah do 600 dp, súhrnné karty, čitateľnejšie
+skóre a posúvanie filtrov spolu so zoznamom pri malej výške.
+
+Doplnenie dokumentácie:
+Používateľ potvrdil dokončenie ručnej kontroly aj dizajnového kroku.
+Pripravené README.md obsahuje architektúru, Room ER diagram podľa
+exportovanej schémy verzie 2, pokyny na zostavenie a šesť aktuálnych
+screenshotov v docs/screenshots/. Odkazy aj snímky boli skontrolované,
+aktuálny debug build prešiel. Používateľ schválil dizajnový commit 19
+na 8. 12. o 18:00 a dokumentačný commit 20 na aktuálny čas. Push zatiaľ
+nebol vyžiadaný. Finálne odovzdávacie APK a publikovanie zostávajú ďalším krokom.

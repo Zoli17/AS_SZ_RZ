@@ -1,0 +1,262 @@
+AS_SZ - Krok 13: sedemdňová výzva s úspešnosťou aspoň 80 %
+Spoločne vysvetlené a používateľom schválené na commit
+Stav dokumentu: 7. 12. 2026
+Základ: eeb260d - Show saved quiz details and answer review
+Navrhovaný názov: Track seven-day challenge from saved quiz results
+
+1. ČO PRIBÚDA
+
+Na domovskej obrazovke pribudla karta „7 dní po sebe“. Zobrazuje postup
+od 0 po 7 dní a informáciu, či už používateľ splnil dnešný deň.
+Deň sa započíta, keď v ňom dokončil aspoň jednu hru s úspešnosťou minimálne
+80 %. Vyhodnocujeme uložené dokončené hry oboch herných režimov.
+
+Viac úspešných hier v jeden deň nezvýši počet dní viackrát. Neúspešná hra
+nezruší už úspešnú hru toho istého dňa. Po vynechaní celého dňa sa séria
+preruší a nová úspešná hra začne novú sériu od jedného dňa.
+
+Postup odvodzujeme zo skutočných výsledkov Room. Nemáme druhý nezávislý
+čítač v DataStore, ktorý by sa mohol rozísť s uloženými hrami.
+Tento krok ešte nepridáva notifikácie, WorkManager ani rekord maratónu.
+
+2. SÚBORY NA NÁŠ VÝKLAD
+
+- DailyChallenge.kt: malé dátové modely a čistý výpočet série.
+- QuizHistoryDao.kt: úsporný dotaz na nedávne výsledky.
+- QuizHistoryRepository.kt: implementácia rozhrania pre výzvu.
+- ChallengeViewModel.kt: sledovanie výsledkov a obnova pri zmene dátumu.
+- ChallengeSection.kt: životný cyklus sledovania dňa a karta postupu.
+- MainActivity.kt: nový ViewModel a vloženie výzvy do HomeScreen.
+
+Testy v src/test a src/androidTest preskočíme pri učení aplikačného kódu.
+Pri každom bloku v chate uvedieme názov súboru a odkaz naň.
+Databázovú schému nemeníme, preto zostáva vo verzii 1 bez migrácie.
+
+3. MODELY - DailyChallenge.kt
+
+    data class ChallengeGame(
+        val finishedAtMillis: Long,
+        val totalQuestions: Int,
+        val correctAnswers: Int
+    )
+
+Pre výzvu nepotrebujeme texty otázok ani všetky metadáta hry. Tento model
+obsahuje iba dátum dokončenia a počty potrebné na výpočet úspešnosti.
+Nie je to nová tabuľka, ale výsledok čítania vybraných stĺpcov existujúcej.
+
+ChallengeProgress obsahuje completedDays, qualifiedToday a hasPlayedToday.
+completedDays je postup do cieľa 7. qualifiedToday hovorí, či dnes existuje
+úspešná hra s aspoň 80 %. hasPlayedToday hovorí, či dnes existuje nejaká hra,
+aj keď úspešnosť nestačila. Rozlišujeme teda hranie a splnenie podmienky.
+
+isCompleted je vypočítaná vlastnosť completedDays >= 7.
+ChallengeUiState pridáva progress, isLoading a error pre obrazovku.
+ChallengeDataSource opisuje funkciu observeChallengeGames(sinceMillis),
+ktorá vracia Flow<List<ChallengeGame>>.
+
+4. VÝBER NEDÁVNYCH HIER - QuizHistoryDao.kt
+
+    SELECT finishedAtMillis, totalQuestions, correctAnswers
+    FROM quiz_results WHERE finishedAtMillis >= :sinceMillis
+    ORDER BY finishedAtMillis DESC
+
+Vyberáme iba tri potrebné stĺpce a hry od zadaného začiatku. Existujúci
+index finishedAtMillis podporuje vyhľadávanie tohto časového rozsahu.
+Hra presne na hranici sa zahrnie vďaka >=.
+
+QuizHistoryRepository.kt implementuje aj ChallengeDataSource a odovzdá
+čítanie do DAO. Všetky údaje pochádzajú z rovnakého úložiska výsledkov,
+ktoré už používajú história a detail.
+
+5. KALENDÁRNY DEŇ A ČASOVÉ PÁSMO - DailyChallenge.kt
+
+    Instant.ofEpochMilli(game.finishedAtMillis)
+        .atZone(zone)
+        .toLocalDate()
+
+Instant predstavuje okamih v čase, ZoneId časové pásmo a LocalDate samotný
+kalendárny dátum bez hodín. Výzvu posudzujeme podľa dní telefónu, nie podľa
+pevne oddelených intervalov po 24 hodinách.
+
+Napríklad 6. 12. o 23:30 UTC je v Bratislave už 7. 12. o 00:30. V tomto
+pásme teda hra patrí do 7. decembra. Po zmene pásma výpočet znovu použije
+aktuálne pásmo telefónu; neuchovávame pôvodné pásmo každej hry.
+
+6. KTORÉ DNI SÚ SPLNENÉ - DailyChallenge.kt
+
+calculateChallengeProgress prijíma hry, dnešný LocalDate a ZoneId.
+Najskôr vytvorí množinu dátumov všetkých hier playedDays.
+
+Úspešné hry vyberie podmienkou:
+
+    totalQuestions > 0 &&
+        correctAnswers.toLong() * 100 >= totalQuestions.toLong() * 80
+
+Je to porovnanie úspešnosti s 80 % bez delenia a bez zaokrúhľovania.
+4 správne z 5 spĺňajú presne 80 %, 79 zo 100 nestačí. Nulový počet otázok
+nemôže splniť výzvu. Long chráni násobenie pred rozsahom typu Int.
+
+Úspešné dátumy prevedieme na Set cez toSet(). Množina obsahuje každý dátum
+iba raz. Viac úspešných hier v ten deň preto predstavuje jeden splnený deň.
+Budúce kalendárne dni ignorujeme.
+
+7. VÝPOČET SÉRIE - DailyChallenge.kt
+
+    val qualifiedToday = today in qualifiedDays
+    var day = if (qualifiedToday) today else today.minusDays(1)
+    var completedDays = 0
+
+    while (day in qualifiedDays && completedDays < 7) {
+        completedDays++
+        day = day.minusDays(1)
+    }
+
+Ak je dnes splnené, počítame odzadu od dneška. Ak ešte nie, počítame od
+včerajška, pretože dnešný deň ešte neskončil. Slučka sa zastaví pri prvom
+chýbajúcom dni alebo cieli 7 dní.
+
+Príklady:
+- Šesť splnených dní do včerajška, dnes zatiaľ nič: postup zostáva 6.
+- Včera chýba a dnes ešte nič: stará séria sa už prerušila, postup je 0.
+- Včera chýba a dnes úspešná hra: začína nová séria s postupom 1.
+- Sedem či viac dní po sebe: karta cieľa ukáže 7 / 7.
+
+minusDays(1) posúva kalendárny dátum. Neodčítavame pevne 86 400 000 ms,
+preto správne zvládame aj deň s prechodom na letný alebo zimný čas.
+Odznak splnenia predstavuje aktuálnu sériu, nie trvalý samostatný úspech.
+
+8. VIEWMODEL A ČASOVÉ OKNO - ChallengeViewModel.kt
+
+ViewModel dostane ChallengeDataSource, funkciu now vracajúcu Instant
+a funkciu currentZone vracajúcu ZoneId. Predvolene používajú aktuálny čas
+a pásmo telefónu; v testoch ich môžeme ovládať bez čakania niekoľko dní.
+
+gamesJob predstavuje úlohu sledovania výsledkov. activeDay a activeZone
+uchovávajú dátum a pásmo, pre ktoré sme naposledy vytvorili sledovanie.
+V init zavoláme refresh.
+
+refresh zruší starú úlohu a vypočíta začiatok rozsahu:
+
+    today.minusDays(7).atStartOfDay(zone).toInstant().toEpochMilli()
+
+Potrebujeme dnešok aj sedem predchádzajúcich kalendárnych dní. Keď dnes
+ešte nie je splnené, chceme vedieť zobraziť sedem dní končiacich včera.
+Staršie hry už nemôžu zmeniť zobrazenie aktuálneho cieľa 0 až 7.
+
+9. SLEDOVANIE A CHYBA - ChallengeViewModel.kt
+
+Nastavíme isLoading true a vymažeme starú chybu. Vo viewModelScope.launch
+zbierame repository.observeChallengeGames(sinceMillis).collect.
+Každý nový zoznam po ensureActive odovzdáme calculateChallengeProgress
+a výsledok uložíme do stavu s isLoading false.
+
+Keď sa dokončená hra uloží do Room, Flow poskytne nový zoznam a karta
+sa aktualizuje. Nezvyšujeme čítač ručne pri kliknutí na odpoveď.
+
+Pri chybe zobrazíme „Výzvu sa nepodarilo načítať.“. CancellationException
+znovu vyhodíme. Tlačidlo opakovania volá refresh a znovu otvorí sledovanie.
+
+10. POLNOC A NÁVRAT DO APPKY - ChallengeViewModel.kt, ChallengeSection.kt
+
+Samotná polnoc nemení riadky v Room, takže na zmenu dňa nestačí databázový
+Flow. refreshIfNeeded porovná dnešný dátum a aktuálne pásmo s activeDay
+a activeZone. Iba pri zmene zavolá refresh, inak nevytvára ďalší dotaz.
+
+ChallengeSection spustí vo svojom LaunchedEffect blok repeatOnLifecycle
+pre stav STARTED. Pri zobrazení skontroluje deň a potom kontrolu opakuje
+každých 30 sekúnd cez delay. Čakanie neblokuje obrazovku.
+
+repeatOnLifecycle zruší tento blok, keď aplikácia nie je viditeľná,
+a po návrate ho spustí znovu s okamžitou kontrolou. Odchod z domovskej
+obrazovky zruší jej LaunchedEffect. viewModelScope zruší svoje úlohy pri
+zániku ViewModelu. Karta sa po polnoci vo viditeľnej appke obnoví do 30 sekúnd.
+
+Toto je obnova zobrazenej výzvy, nie plánovanie notifikácií na pozadí.
+WorkManager a upozornenia sú samostatný budúci krok.
+
+11. KARTA - ChallengeSection.kt
+
+ChallengeSection zbiera uiState cez collectAsStateWithLifecycle a odovzdá
+ho ChallengeCard. Karta obsahuje názov, pravidlo, načítavanie alebo chybu
+s opakovaním a pri úspechu samotný postup.
+
+    LinearProgressIndicator(progress = { progress.completedDays / 7f })
+
+Delením siedmimi dostaneme podiel od 0f do 1f pre priebeh indikátora.
+Napríklad 3 dni predstavujú 3/7 celého cieľa. Pri siedmom dni zobrazíme
+aj „Výzva splnená!“.
+
+qualifiedToday zobrazí „Dnešný deň máš splnený.“. Ak používateľ hral,
+ale nestačila úspešnosť, zobrazíme, že ešte potrebuje aspoň 80 %.
+Ak dnes nehral, ukážeme informáciu o čakajúcom dni.
+
+12. PREPOJENIE - MainActivity.kt
+
+Activity vytvára ChallengeViewModel cez factory a odovzdá mu rovnaké
+historyRepository ako ostatným ViewModelom. BottomNavigation ho odovzdá
+HomeScreen a tá zobrazí ChallengeSection pod tlačidlom spustenia kvízu.
+
+Domovský Column je zvislo posúvateľný, aby zostala karta dostupná aj na
+menšom displeji alebo pri väčšom písme. Nepridávame ďalšiu navigačnú záložku.
+
+13. OVERENIE
+
+Overené 7. 12. 2026:
+- assembleDebug a assembleDebugAndroidTest: oba APK sa úspešne zostavili.
+- testDebugUnitTest: prešlo 11 testov pravidiel DailyChallenge, 4 nové testy
+  ChallengeViewModel a pôvodných 47 testov herného a historického ViewModelu.
+- Testy pravidiel overili 80 %, viac hier v jednom dni, nesplnený dnešok,
+  vynechaný deň, dokončenie, budúci deň, polnoc, zmenu času a prelom roka.
+- Na emulátore prešlo 8 databázových testov, 5 testov histórie a 4 výzvy,
+  vrátane uloženia 80-percentnej hry do Room a následnej aktualizácie Domova.
+- Kontrolný súčet súboru profilu zostal pred a po aktualizácii aj testoch
+  rovnaký. Použili sme install -r bez odinštalovania.
+- Schéma 1.json ostala nezmenená a git diff --check nemá chyby whitespace.
+Testy výpočtu používajú ovládateľné dátumy, nie falošné hry v používateľovej
+produkčnej histórii. Databázové a obrazovkové testy majú samostatnú databázu.
+APK aktualizujeme cez install -r bez odinštalovania a kontrolujeme profil.
+
+Manuálny scenár:
+1. Otvor Domov a pozri si aktuálny postup.
+2. Dokonči hru s úspešnosťou aspoň 80 % a počkaj na uloženie výsledku.
+3. Vráť sa domov: dnešný deň má byť splnený.
+4. Ďalšia úspešná hra dnes nesmie pridať druhý deň.
+5. Neúspešná hra nesmie zrušiť už splnený dnešok.
+6. Po novom spustení appky sa postup znovu odvodí z Room.
+7. Polnoc, medzery medzi dňami a sedem dní overujú automatické testy
+   s konkrétnymi dátumami, aby sme nemuseli reálne čakať celý týždeň.
+
+14. ZADANIE A ĎALŠÍ POSTUP
+
+Pravidlo vychádza z modulu E na https://android.mpage.sk/zadanie.php.
+Životný cyklus vychádza z oficiálnej dokumentácie Android:
+https://developer.android.com/topic/libraries/architecture/lifecycle
+
+Pred týmto krokom približne 75 %, po pripravení približne 80 %.
+Prírastok predstavuje asi 5 percentuálnych bodov za výzvu, dátumovú logiku
+a zobrazenie postupu. Ide o orientačný funkčný odhad, nie záruku bodov.
+
+Nový kód sme prešli po malých blokoch s kontrolnými otázkami.
+Používateľ schválil commit 7. 12. 2026 a zvolil dnešný dátum doobeda.
+Zvolený čas autora aj committera je 7. 12. 2026 o 10:36 +0100.
+Push tohto kroku zatiaľ nebol schválený.
+Predchádzajúci commit eeb260d bol na používateľov pokyn pushnutý.
+
+15. DOPLNENÁ OPRAVA NAVIGÁCIE DOMOV - MainActivity.kt
+
+Používateľ pri skúšaní nahlásil nefunkčnú záložku Domov z kvízu.
+Test zopakoval chybu už z lobby: po kliknutí sa neukázalo domovské tlačidlo.
+Príčinou bolo restoreState = true aj pre domovskú cestu, čím sa obnovoval
+uložený zásobník s kvízom nad Domovom.
+
+    restoreState = route != Destns.HOME
+
+Domov zostáva základnou položkou zásobníka a pri návrate naň nepotrebujeme
+obnovovať uložený zásobník nad ním. Ostatné záložky obnovovanie zachovávajú.
+Systémové Späť v kvíze naďalej vracia na nastavenia cez pôvodný BackHandler.
+
+Pred opravou nový navigačný test zlyhal. Po oprave prešlo všetkých 5 testov
+HistoryScreenTest vrátane návratu cez Domov z lobby aj aktívnej otázky
+a všetky 4 testy výzvy. Profil zostal nezmenený a opravený debug APK je
+nainštalovaný na emulátore. Oprava je zahrnutá do schváleného kroku 13.
+Nepridáva ďalšie percentá funkčného rozsahu; odhad zostáva približne 80 %.

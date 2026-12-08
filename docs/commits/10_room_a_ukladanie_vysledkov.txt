@@ -1,0 +1,372 @@
+AS_SZ - Krok 10: Room databáza a trvalé uloženie výsledkov
+Spoločne vysvetlené a používateľom schválené na commit
+Stav dokumentu: 6. 12. 2026
+Základ: f9fb773 - Complete marathon mode with background question batches
+Navrhovaný názov: Persist completed quizzes and answers with Room
+
+1. ČO PRIBÚDA PRE POUŽÍVATEĽA
+
+Dokončený klasický kvíz aj ukončený maratón sa automaticky ukladajú do
+lokálnej databázy. Uložený výsledok zostáva dostupný aj po zatvorení appky.
+Na výsledkovej obrazovke sa zobrazuje „Ukladám výsledok…“, úspešné uloženie
+alebo chyba s tlačidlom „Uložiť výsledok znova“.
+
+Ukladáme čas dokončenia, konfiguráciu, názov kategórie, celkové trvanie,
+počty odpovedí a každú skutočne vyhodnotenú otázku vrátane možností,
+výberu hráča, správneho indexu, vypršania limitu a času odpovede.
+Pripravené otázky, ku ktorým sa hráč nedostal, sa neukladajú ako odohraté.
+
+Tento krok ešte nepridáva obrazovku zoznamu histórie, filtre ani detail.
+Pripravuje však údaje aj čítacie funkcie pre nasledujúci krok.
+Profil zostáva vo svojom DataStore; Room je samostatný databázový súbor.
+
+2. SÚBORY NA NÁŠ VÝKLAD
+
+- CompletedQuiz.kt: model jednej odpovede, dokončenej hry a rozhranie úložiska.
+- QuizHistoryEntities.kt: dve tabuľky a dátový model ich vzťahu 1:N.
+- QuizHistoryConverters.kt: prevod zoznamu možností na JSON a späť.
+- QuizHistoryDao.kt: SQL čítanie a transakčné uloženie.
+- QuizHistoryDatabase.kt: konfigurácia databázy a zdieľaná inštancia.
+- QuizHistoryRepository.kt: mapovanie dokončenej hry na databázové záznamy.
+- QuizViewModel.kt: zaznamenanie odpovedí, snapshot výsledku a stav ukladania.
+- MainActivity.kt: vytvorenie databázy a odovzdanie Repository ViewModelu.
+- QuizQuestionScreen.kt: informácia o uložení a opakovanie po chybe.
+- gradle/libs.versions.toml, build.gradle.kts, app/build.gradle.kts:
+  závislosti Room a KSP, generovanie a export schémy.
+- app/schemas/com.example.as_sz.QuizHistoryDatabase/1.json:
+  automaticky vytvorená schéma prvej verzie databázy.
+
+Pri každom bloku kódu v chate uvedieme názov súboru a odkaz naň.
+Testy v src/test a src/androidTest preskočíme pri učení aplikačného kódu.
+
+3. AKO SPOLU VRSTVY KOMUNIKUJÚ
+
+Kliknutie alebo limit otázky
+    -> QuizViewModel zaznamená QuizAnswerRecord
+    -> dokončenie hry vytvorí CompletedQuiz
+    -> QuizHistoryDataSource / QuizHistoryRepository
+    -> QuizHistoryDao
+    -> Room a SQLite súbor quiz_history.db
+
+Výsledok zápisu ide späť cez stav ViewModelu na obrazovku.
+Obrazovka priamo neotvára databázu a nevykonáva SQL.
+
+4. QuizAnswerRecord - SÚBOR CompletedQuiz.kt
+
+    data class QuizAnswerRecord(
+        val question: QuizQuestion,
+        val selectedOptionIndex: Int?,
+        val timedOut: Boolean,
+        val durationMillis: Long
+    )
+
+Jeden objekt predstavuje jednu vyhodnotenú otázku. question obsahuje
+text, kategóriu, náročnosť, typ, zamiešané možnosti a správny index.
+selectedOptionIndex je hráčov výber; pri limite zostáva null.
+timedOut odlišuje vypršaný čas a durationMillis je čas tejto odpovede.
+
+    val isCorrect: Boolean
+        get() = !timedOut && selectedOptionIndex == question.correctOptionIndex
+
+Správnosť vypočítame z uložených údajov. Nemusíme uchovávať ďalší nezávislý
+príznak, ktorý by sa mohol rozísť s vybraným a správnym indexom.
+
+5. CompletedQuiz A ROZHRANIE ÚLOŽISKA - CompletedQuiz.kt
+
+CompletedQuiz je nemenný snapshot dokončenej hry. Obsahuje id, čas dokončenia,
+konfiguráciu, názov kategórie, trvanie a zoznam QuizAnswerRecord.
+Snapshot znamená, že si odložíme konkrétne údaje dokončenej hry. Neskoršia
+nová hra vo ViewModeli tieto údaje neprepíše.
+
+    interface QuizHistoryDataSource {
+        suspend fun saveQuiz(quiz: CompletedQuiz): String
+    }
+
+Rozhranie opisuje možnosť uložiť výsledok a dostať jeho ID. ViewModel nemusí
+vedieť, ktoré SQL príkazy sa pritom vykonajú. Skutočná implementácia je
+QuizHistoryRepository. suspend umožňuje čakať na zápis bez blokovania UI.
+
+6. TABUĽKA HIER - QuizHistoryEntities.kt
+
+    @Entity(tableName = "quiz_results", ...)
+    data class QuizResultEntity(...)
+
+Entity je dátová trieda, ktorú Room mapuje na tabuľku. Jeden jej objekt
+predstavuje jeden riadok. Vlastnosti sú stĺpce.
+
+id je String označený @PrimaryKey. Jednoznačne identifikuje konkrétnu hru.
+finishedAtMillis je kalendárny čas dokončenia v milisekundách od epochy.
+categoryId môže byť null pri všetkých kategóriách. Ukladáme aj categoryName,
+aby sa výsledok dal zrozumiteľne zobraziť bez ďalšieho volania internetu.
+
+Ďalšie stĺpce sú difficulty, questionType, gameMode, durationMillis,
+totalQuestions, correctAnswers a incorrectAnswers. Časy ponechávame presné
+v milisekundách; na sekundy ich prevedieme pri zobrazení.
+
+Indexy nad finishedAtMillis a categoryId podporujú dotazy podľa dátumu
+a kategórie. Index je pomocná databázová štruktúra na rýchlejšie vyhľadávanie.
+
+7. TABUĽKA ODPOVEDÍ A VZŤAH 1:N - QuizHistoryEntities.kt
+
+    @Entity(tableName = "quiz_answers", foreignKeys = [...], indices = [...])
+    data class QuizAnswerEntity(...)
+
+Jeden riadok predstavuje jednu vyhodnotenú otázku v konkrétnej hre.
+Má vlastné automaticky generované číselné id. quizId odkazuje na id hry
+v quiz_results. Jedna hra má mnoho odpovedí, jedna odpoveď patrí jednej hre:
+
+    quiz_results.id  1 ---- N  quiz_answers.quizId
+
+ForeignKey vynucuje, že nemôžeme uložiť odpoveď s neexistujúcou hrou.
+onDelete = ForeignKey.CASCADE znamená, že prípadné odstránenie hry odstráni
+aj jej odpovede. Obrazovku ani tlačidlo mazania teraz nepridávame.
+
+position je poradie otázky od nuly. Zložený jedinečný index quizId + position
+zabráni dvom odpovediam na tej istej pozícii v rovnakej hre a podporuje
+vyhľadávanie odpovedí podľa quizId. Dve rôzne hry môžu mať obe position 0.
+
+Ukladáme otázku aj možnosti v poradí, v akom ich hráč videl. Iba text správnej
+odpovede by nestačil na neskorší rozbor jeho výberu.
+
+8. SPOJENIE PRI ČÍTANÍ - QuizHistoryEntities.kt
+
+    data class QuizWithAnswers(
+        @Embedded val result: QuizResultEntity,
+        @Relation(parentColumn = "id", entityColumn = "quizId")
+        val answers: List<QuizAnswerEntity>
+    )
+
+Toto nie je tretia tabuľka. Je to model výsledku dotazu: jedna hra a jej
+odpovede. @Embedded vloží vlastnosti hry do čítaného výsledku, @Relation
+povie Roomu, podľa ktorých stĺpcov má vyhľadať súvisiace odpovede.
+SQL nezaručuje poradie odpovedí iba podľa ich uloženia. Pri detailnom
+zobrazení ich zoradíme podľa position, ako to robí aj databázový test.
+
+9. ZOZNAM MOŽNOSTÍ A JSON - QuizHistoryConverters.kt
+
+SQLite nemá stĺpec typu Kotlin List<String>. Preto použijeme TypeConverter:
+
+    @TypeConverter
+    fun optionsToJson(options: List<String>): String = gson.toJson(options)
+
+    @TypeConverter
+    fun jsonToOptions(json: String): List<String> =
+        gson.fromJson(json, stringListType)
+
+Napríklad možnosti ["True", "False"] sa uložia ako JSON text a pri čítaní
+sa z neho opäť vytvorí zoznam. Gson správne ošetrí úvodzovky, nové riadky
+a ďalšie znaky, preto možnosti neskladáme ručne cez obyčajný oddeľovač.
+
+TypeToken<List<String>> poskytne Gsonu informáciu, že výsledok má byť zoznam
+reťazcov. Rovnaký Gson už projekt používal pri Retrofit odpovediach.
+
+10. DAO A SQL - QuizHistoryDao.kt
+
+DAO znamená Data Access Object: miesto, kde opisujeme databázové operácie.
+@Dao označí triedu, ktorej implementáciu vytvorí Room.
+
+    @Query("SELECT * FROM quiz_results ORDER BY finishedAtMillis DESC, id DESC")
+    abstract fun observeResults(): Flow<List<QuizResultEntity>>
+
+SELECT * vyberie stĺpce tabuľky. ORDER BY zoradí hry od najnovšej, DESC
+znamená zostupne. ID poskytne ďalšie stabilné zoradenie pri rovnakom čase.
+Flow odošle nový zoznam pri zmene sledovanej tabuľky. Neskôr ho využije
+obrazovka histórie; teraz ho používame aj na overenie zápisu.
+
+getQuizWithAnswers(id) vyberie konkrétnu hru s odpoveďami. Parameter :id
+Room bezpečne naviaže z argumentu funkcie; neskladáme ho ručne do SQL.
+@Transaction pri čítaní udrží konzistentný pohľad na hru a jej odpovede.
+
+11. ATOMICKÝ ZÁPIS - QuizHistoryDao.kt
+
+    @Transaction
+    open suspend fun saveQuiz(result: QuizResultEntity, answers: List<QuizAnswerEntity>) {
+        if (findResult(result.id) != null) return
+        insertResult(result)
+        insertAnswers(answers)
+    }
+
+Najskôr overíme, či už hra s týmto ID existuje. Ak áno, ďalší zápis
+nevykonáme. Je to ochrana pri opakovaní už úspešného pokusu.
+
+Inak vložíme hru a všetky odpovede. @Transaction zabezpečí buď celý zápis,
+alebo vrátenie všetkých jeho zmien pri chybe. Ak zlyhá vloženie odpovede,
+nezostane po tejto transakcii uložená ani samotná hra.
+
+@Insert používa predvolené odmietnutie konfliktu. Nemáme REPLACE, ktorý by
+mohol pri nahradení parent riadka spustiť vymazanie jeho odpovedí.
+protected funkcie vloženia používame iba vo vnútri DAO; Repository volá
+spoločnú transakčnú metódu. open umožňuje generovanej triede Room obaliť
+funkciu vlastným transakčným správaním.
+
+12. DATABÁZA A JEDNA INŠTANCIA - QuizHistoryDatabase.kt
+
+@Database uvádza dve entity a version = 1. @TypeConverters zaregistruje
+prevod možností. Trieda dedí z RoomDatabase a poskytuje quizHistoryDao().
+
+    Room.databaseBuilder(
+        context.applicationContext,
+        QuizHistoryDatabase::class.java,
+        "quiz_history.db"
+    ).build()
+
+Vytvoríme databázu v súkromnom priestore aplikácie. applicationContext
+neviaže inštanciu na konkrétnu obrazovku. Nepoužívame mazanie databázy
+ani fallbackToDestructiveMigration. Pri budúcej zmene schémy bude treba
+verziu a migráciu riešiť vedome.
+
+companion object uchováva jednu zdieľanú instance. @Volatile zabezpečuje
+viditeľnosť odkazu medzi vláknami, synchronized(this) chráni vytvorenie
+pred súbežným otvorením viacerých inštancií. Druhá kontrola instance vnútri
+bloku overí, či ju už medzitým nevytvorilo iné vlákno.
+also { instance = it } uloží vytvorený objekt a zároveň ho vráti.
+
+13. MAPOVANIE - QuizHistoryRepository.kt
+
+Repository prijíma DAO cez konštruktor a implementuje QuizHistoryDataSource.
+Najskôr spočíta správne odpovede cez quiz.answers.count { it.isCorrect }.
+Počet nesprávnych je celkový počet zaznamenaných odpovedí mínus správne.
+Tým sa výsledok odvodzuje zo skutočne uložených odpovedí.
+
+Vytvorí QuizResultEntity a cez mapIndexed premení jednotlivé QuizAnswerRecord
+na QuizAnswerEntity. mapIndexed poskytuje index aj objekt, preto index
+použijeme ako position. Každá odpoveď dostane quizId rovnakej hry.
+
+    dao.saveQuiz(result, answers)
+    return quiz.id
+
+Funkcia vráti ID až po úspešnom dokončení transakcie. Pri chybe sa výnimka
+prenáša do ViewModelu. Room pri suspend operáciách zabezpečí databázovú
+prácu mimo blokujúceho vykonávania používateľského rozhrania.
+
+14. NOVÝ STAV A ZÁZNAM ODPOVEDE - QuizViewModel.kt
+
+Namiesto samostatného uloženého zoznamu časov máme recordedAnswers.
+Pôvodnú vlastnosť answerDurationsMillis teraz vypočítame:
+
+    val answerDurationsMillis: List<Long>
+        get() = recordedAnswers.map { it.durationMillis }
+
+Neudržiavame dva nezávislé zoznamy, ktoré by sa mohli rozísť. Doterajšie
+zobrazenie času aj kontroly môžu naďalej túto vlastnosť čítať.
+
+V completeQuestion pripojíme nový QuizAnswerRecord v rovnakom copy, v ktorom
+aktualizujeme skóre. Pri limite má výber null, timedOut true a čas 15 000 ms.
+Opakované kliknutie odmietajú pôvodné kontroly, preto nepridá ďalší záznam.
+
+Nový stav ukladania výsledku tvoria isSavingResult, savedResultId a
+resultSaveError. Null uloženého ID znamená, že ešte nemáme potvrdený zápis.
+
+15. KEDY A AKO ULOŽÍME VÝSLEDOK - QuizViewModel.kt
+
+Maratón zavolá saveFinishedQuiz po prvej chybe. Klasický režim ho zavolá
+po nastavení isQuizFinished v nextQuestion pri dokončení poslednej otázky.
+Odchod z nedokončenej hry nevytvára výsledok dokončeného kvízu.
+
+ViewModel dostáva aj historyRepository. Produkčný factory v MainActivity
+ho vždy odovzdá. Voliteľná predvolená hodnota null v konštruktore umožňuje
+izolované použitie hernej logiky v existujúcich testoch bez databázy.
+
+saveFinishedQuiz odmietne zápis, ak hra neskončila, už sa ukladá alebo má
+potvrdené savedResultId. Pri prvom pokuse vytvorí pendingResult:
+
+- UUID.randomUUID().toString(): jedinečné stabilné ID výsledku.
+- System.currentTimeMillis(): skutočný kalendárny čas dokončenia.
+- Konfigurácia, kategória, trvanie a recordedAnswers aktuálnej hry.
+
+System.currentTimeMillis sa tu hodí na dátum histórie. Na meranie odpočtu
+naďalej používame nowMillis so System.nanoTime, ktoré už poznáš.
+
+pendingResult si ponecháme pre prípad opakovania. Pri retry nevytvoríme
+nové ID ani nový dátum. DAO preto vie rozpoznať už uloženú hru.
+
+16. VÝSLEDOK ZÁPISU A NOVÁ HRA - QuizViewModel.kt
+
+Pred spustením korutiny nastavíme isSavingResult = true a vymažeme starú
+chybu. V korutine čakáme na history.saveQuiz(result).
+Pri úspechu uložíme v stave ID a vypneme príznak ukladania.
+
+    if (pendingResult === result) { ... }
+
+=== overí, že ide o ten istý objekt výsledku. Ak hráč medzitým prešiel do
+novej hry, pendingResult je iný alebo null, preto oneskorený výsledok zápisu
+nezmení stav novej hry. Samotný rozbehnutý zápis pri návrate nerušíme;
+dokončená staršia hra sa môže ešte dopísať do databázy.
+
+Pri chybe zobrazíme „Výsledok sa nepodarilo uložiť.“ CancellationException
+znovu vyhodíme, pretože zrušenie korutiny nie je bežná chyba zápisu.
+retrySaveResult zavolá saveFinishedQuiz a použije uložený snapshot.
+
+Neuložený snapshot zostáva v pamäti aktuálneho výsledku. Nová hra alebo
+návrat ho vymaže; tento krok neobsahuje trvalú frontu neúspešných zápisov.
+Pri zániku ViewModelu sa jeho korutiny zrušia. Room transakcia chráni
+pred čiastočne zapísaným výsledkom, nie pred stratou ešte neuloženého stavu.
+
+17. PREPOJENIE A OBRAZOVKA
+
+V MainActivity.kt vytvoríme QuizHistoryRepository z DAO zdieľanej databázy
+a odovzdáme ho do QuizViewModel.factory popri sieťovom QuizRepository.
+
+QuizQuestionScreen.kt dostáva onRetrySaveResult. MainActivity ho prepojí
+cez viewModel::retrySaveResult. Vo výsledkovej vetve when zobrazí ukladanie,
+potvrdenie alebo chybu s tlačidlom podľa aktuálneho stavu.
+Tlačidlo opakuje iba zápis; nespúšťa nový kvíz ani dočítavanie otázok.
+
+18. GRADLE, KSP A SCHÉMA
+
+Pridali sme Room 2.8.5 a KSP 2.3.10. Room runtime beží v aplikácii;
+Room compiler cez KSP pri zostavení vytvorí implementácie databázy a DAO.
+Ručne teda nepíšeme všetky SQLite príkazy ani ich mapovanie na objekty.
+
+Verzie a aliasy sú v gradle/libs.versions.toml. Koreňový build.gradle.kts
+deklaruje KSP plugin s apply false a app/build.gradle.kts ho použije,
+pridá Room runtime, compiler a cestu exportu schémy.
+
+    ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+
+Schéma 1.json dokumentuje stĺpce, tabuľky, kľúče a indexy prvej verzie.
+Patrí do repozitára ako základ pre budúce migrácie. Je generovaná zostavením.
+
+Primárne zdroje overené pri príprave:
+https://developer.android.com/jetpack/androidx/releases/room
+https://github.com/google/ksp/releases
+https://developer.android.com/training/data-storage/room/relationships/one-to-many
+https://developer.android.com/training/data-storage/room/referencing-data
+
+19. OVERENIE
+
+Overené 6. 12. 2026:
+- assembleDebug a assembleDebugAndroidTest: oba APK sa úspešne zostavili.
+- testDebugUnitTest: všetkých 35 testov QuizViewModel prešlo bez chyby,
+  vrátane 5 nových scenárov uloženia, opakovania a súbehu s novou hrou.
+- QuizHistoryDatabaseTest: všetky 4 testy prešli na emulátore. Overili
+  kompletné údaje vrátane JSON možností, opakovaný zápis bez duplicity,
+  rollback pri chybe cudzieho kľúča a údaje po zatvorení a otvorení databázy.
+- QuizQuestionScreenTest: všetkých 12 testov prešlo na emulátore, vrátane
+  skutočného zápisu z hernej obrazovky do Room a tlačidla opakovania chyby.
+- Kontrolný súčet súboru profilu pred aj po inštalácii a testoch zostal
+  rovnaký. Použili sme install -r, nie odinštalovanie aplikácie.
+- git diff --check: bez chýb whitespace.
+Databázové testy používajú databázu v pamäti alebo vlastný dočasný súbor;
+nevymazávajú profil ani používateľovu databázu histórie.
+APK na emulátore aktualizujeme cez install -r, bez odinštalovania aplikácie.
+
+Manuálny scenár:
+1. Dokonči klasický kvíz alebo maratón a počkaj na potvrdenie uloženia.
+2. Vo výsledku over počet správnych, nesprávnych a trvanie.
+3. V Android Studio Database Inspector otvor quiz_history.db.
+4. Over jeden riadok v quiz_results a súvisiace riadky v quiz_answers.
+5. Skontroluj quizId, position, vybrané indexy a JSON možností.
+6. Ukonči a otvor aplikáciu: databázové výsledky zostanú uložené.
+7. Zoznam týchto hier v samotnej aplikácii pridáme nasledujúcim krokom.
+
+20. POSTUP V ZADANÍ A SCHVÁLENIE
+
+Pred týmto krokom približne 55 %, po pripravení približne 65 %.
+Posun asi o 10 percentuálnych bodov predstavuje Room, vzťah 1:N,
+TypeConverter, transakčné uloženie a záznam jednotlivých odpovedí.
+Je to orientačný odhad funkčného rozsahu, nie garantované hodnotenie.
+
+Nový kód sme prešli po malých blokoch s kontrolnými otázkami.
+Používateľ schválil commit 7. 12. 2026 a zvolil dátum autora aj committera
+4. 12. 2026 o 15:03 +0100. Push tohto kroku zatiaľ nebol schválený.

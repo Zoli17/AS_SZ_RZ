@@ -1,0 +1,235 @@
+AS_SZ - Krok 15: systémová notifikácia nového rekordu
+Pripravené na spoločné vysvetlenie, bez nového commitu
+Stav dokumentu: 7. 12. 2026
+Základ: 5f7ebaf - Track marathon personal best with safe database migration
+Navrhovaný názov: Notify marathon records with permission controls and detail links
+
+1. ČO PRIBÚDA
+
+Po úspešnom uložení maratónu, ktorý prekonal osobný rekord, aplikácia môže
+zobraziť systémovú notifikáciu. Obsahuje skóre a po ťuknutí otvorí detail
+práve tejto hry v histórii.
+
+Na Domove je karta Upozornenia. Povolenie si vypýta až po kliknutí na
+„Zapnúť upozornenia“. Samotné otvorenie aplikácie nevynucuje dialóg.
+Používateľ môže otvoriť systémové nastavenia a upozornenia aj vypnúť.
+Bez povolenia naďalej funguje kvíz, uloženie aj text rekordu v aplikácii.
+
+Tento krok ešte nepridáva WorkManager ani pravidelné pripomienky.
+Odosielanie sa spustí udalosťou úspešne uloženého nového rekordu.
+Po neskoršom povolení sa staré rekordy automaticky spätne nerozosielajú.
+
+2. SÚBORY NA NÁŠ VÝKLAD
+
+- AndroidManifest.xml: povolenie POST_NOTIFICATIONS.
+- RecordNotificationSender.kt: jednoduché rozhranie odosielania.
+- AppNotifications.kt: kanál, kontrola povolenia, obsah a PendingIntent.
+- NotificationSettingsCard.kt: používateľské povolenie a nastavenia.
+- QuizViewModel.kt: odoslanie po potvrdení nového rekordu.
+- MainActivity.kt: vytvorenie služby, spracovanie Intentu a otvorenie detailu.
+- res/drawable/ic_notification_star.xml: malá jednofarebná ikona.
+
+Databázovú schému nemeníme; zostáva vo verzii 2. Príznak rekordu už
+spoľahlivo poskytuje uloženie z kroku 14. Testy pri učení preskočíme.
+Pri každom bloku vysvetlenia uvedieme zdrojový súbor a odkaz naň.
+
+3. POVOLENIE - AndroidManifest.xml
+
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+Naša aplikácia má minSdk 33. Pre bežné notifikácie preto potrebuje deklaráciu
+tohto povolenia a súhlas používateľa počas používania aplikácie.
+Samotný riadok v manifeste ešte neznamená, že používateľ súhlas udelil.
+
+Primárny zdroj:
+https://developer.android.com/develop/ui/compose/notifications/notification-permission
+
+4. ROZHRANIE - RecordNotificationSender.kt
+
+    fun interface RecordNotificationSender {
+        fun notifyNewRecord(quizId: String, score: Int)
+    }
+
+Fun interface má jednu abstraktnú funkciu. Môžeme ho implementovať triedou
+AppNotifications alebo jednoduchou lambdou pri testovaní.
+ViewModel vie oznámiť nový rekord bez toho, aby sám vytváral Android kanál
+a NotificationCompat.Builder. Dostane ID uloženej hry a jej správne skóre.
+
+5. KANÁL - AppNotifications.kt
+
+AppNotifications používa applicationContext a NotificationManager.
+Pri vytvorení zaregistruje kanál marathon_records s názvom Rekordy maratónu
+a dôležitosťou IMPORTANCE_DEFAULT. Kanál je kategória upozornení, ktorú
+si používateľ môže ovládať v nastaveniach Androidu.
+
+Opakované vytvorenie toho istého kanála neprepisuje používateľovo rozhodnutie
+vypnúť ho. Testy používajú vlastné dočasné kanály, nie zmeny produkčného.
+
+6. KONTROLA PRED ODOSLANÍM - AppNotifications.kt
+
+hasPermission používa ContextCompat.checkSelfPermission a porovná výsledok
+s PackageManager.PERMISSION_GRANTED.
+
+areRecordNotificationsEnabled navyše overí, či Android povoľuje upozornenia
+aplikácie a či kanál nie je vypnutý cez IMPORTANCE_NONE.
+Ak niektorá kontrola neprejde, notifyNewRecord sa vráti bez odoslania.
+
+SecurityException zachytávame pre prípad odobratia povolenia medzi kontrolou
+a samotným notify. Taká situácia nesmie zhodiť aplikáciu ani zrušiť výsledok.
+SuppressLint pri metóde iba vysvetľuje statickej kontrole, že povolenie
+overujeme vlastnou pomocnou funkciou; nenahrádza skutočnú kontrolu.
+
+7. INTENT KONKRÉTNEJ HRY - AppNotifications.kt
+
+recordIntent vytvorí explicitný Intent na MainActivity. Do extra
+notification_quiz_id vloží ID uloženej hry. Dátové URI má tvar
+asquiz://history/ID, takže dve rôzne hry majú odlíšené PendingIntenty.
+
+CLEAR_TOP a SINGLE_TOP umožnia použiť existujúcu Activity, ak už je otvorená.
+Pri už existujúcej Activity preto spracujeme aj onNewIntent, nielen onCreate.
+
+    PendingIntent.getActivity(
+        context, 0, recordIntent(quizId),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+PendingIntent je pripravená akcia, ktorú Android vykoná pri ťuknutí na
+notifikáciu. IMMUTABLE neumožňuje iným volajúcim meniť jeho obsah.
+Explicitná Activity a ID určujú našu vlastnú obrazovku a konkrétnu hru.
+
+8. OBSAH A ODOSLANIE - AppNotifications.kt
+
+NotificationCompat.Builder dostáva kanál, ikonu, titulok, text so skóre
+a PendingIntent. setAutoCancel(true) po otvorení odstráni notifikáciu.
+setOnlyAlertOnce(true) zabráni opakovanému upozorneniu pri aktualizácii
+už zobrazenej notifikácie toho istého záznamu.
+
+notify používa quizId ako tag a pevnú číselnú hodnotu 1001. Rovnaká dvojica
+tag + id aktualizuje existujúcu notifikáciu namiesto pridania druhej.
+Odlišné hry majú odlišný tag.
+
+Malá ikona je jednoduchý biely vektor hviezdy. Jej tvar vykresľuje Android
+v priestore notifikácie; nejde o používateľov profilový obrázok.
+
+Primárny zdroj:
+https://developer.android.com/develop/ui/compose/notifications/create-notification
+
+9. SPRÁVNY OKAMIH - QuizViewModel.kt
+
+Konštruktor dostáva RecordNotificationSender. Predvolená prázdna implementácia
+ponecháva izolované testy hernej logiky bez systému notifikácií.
+Produkčný factory vždy dostáva skutočné AppNotifications z MainActivity.
+
+Po history.saveQuiz(result) už máme potvrdený zápis. Najskôr aktualizujeme
+stav výsledku podľa pôvodnej kontroly pendingResult === result.
+Ak saved.isNewMarathonRecord a režim maratón platia, zavoláme:
+
+    recordNotifications.notifyNewRecord(
+        saved.id,
+        result.answers.count { it.isCorrect }
+    )
+
+Skóre berieme z nemenného snapshotu uloženej hry. Ak hráč medzitým začal
+novú hru, oznámenie stále patrí správnemu starému výsledku. Zobrazený stav
+novej hry sa pritom nezmení.
+
+Notifikáciu spracúvame oddelene. Jej zlyhanie nesmie označiť už úspešne
+uloženú hru za chybu zápisu. CancellationException sa naďalej prenáša ďalej.
+Pred potvrdením zápisu ani pri jeho chybe upozornenie neposielame.
+
+10. OPAKOVANIE A ŽIVOTNOSŤ
+
+Existujúca kontrola savedResultId bráni novému zápisu už potvrdenej hry
+z výsledkovej obrazovky. Preto bežný opakovaný klik neposiela upozornenie
+druhýkrát. Ak prvý zápis zlyhal, až jeho úspešné opakovanie môže upozorniť.
+
+Nepridávame prehľadávanie starých rekordov pri štarte aplikácie ani trvalú
+frontu doručovania. Pri zamietnutom povolení sa rekord uloží, ale oznámenie
+sa spätne pri neskoršom povolení neodošle.
+
+11. KARTA POVOLENIA - NotificationSettingsCard.kt
+
+LocalContext poskytne kontext a remember uchová pomocný objekt.
+permissionGranted a enabled sú lokálne Compose stavy. Prvý opisuje runtime
+povolenie, druhý aj celkové a kanálové nastavenie.
+
+rememberLauncherForActivityResult(RequestPermission()) pripraví požiadavku.
+Kliknutie na Zapnúť upozornenia zavolá launch s POST_NOTIFICATIONS.
+Výsledok dialógu obnoví aktuálne hodnoty. LifecycleEventEffect pre ON_RESUME
+ich obnoví aj po návrate zo systémových nastavení.
+
+Tlačidlo nastavení otvorí ACTION_APP_NOTIFICATION_SETTINGS s balíkom našej
+aplikácie. Používateľ tak vie upozornenia povoliť aj vypnúť; po opakovanom
+zamietnutí sa nemusíme spoliehať na ďalšie zobrazenie dialógu.
+Karta informuje, že vypnuté upozornenia nebránia ukladaniu rekordov.
+
+12. PRIJATIE INTENTU - MainActivity.kt
+
+Activity má notificationQuizId ako Compose stav. onCreate prečíta extra
+z počiatočného Intentu. onNewIntent spracuje nové ťuknutie, keď Activity
+už existuje, a aktualizuje svoj Intent aj tento stav.
+
+BottomNavigation dostáva ID a callback onNotificationHandled.
+LaunchedEffect(notificationQuizId, currentRoute) počká na nenulovú aktuálnu
+cestu, aby bola navigácia inicializovaná aj pri studenom štarte aplikácie.
+Potom pri existujúcom ID otvorí záložku História,
+zavolá historyViewModel.openQuiz(id) a oznámi spracovanie.
+Callback v Activity vymaže stav aj extra z aktuálneho Intentu.
+
+Tým zabránime tomu, aby bežné prekreslenie alebo otočenie po spracovaní
+znovu otvorilo rovnaký detail. Samotné zatvorenie detailu potom funguje
+rovnako ako po otvorení z karty histórie.
+
+13. DOMOV A PREPOJENIE - MainActivity.kt
+
+AppNotifications vytvárame cez by lazy s applicationContext a odovzdáme
+do QuizViewModel.factory. Na HomeScreen pribudla NotificationSettingsCard
+pod osobným rekordom, v už posúvateľnom obsahu.
+Nepridávame novú dolnú záložku ani automatické povolenie bez používateľa.
+
+14. OVERENIE
+
+Overené 7. 12. 2026:
+- assembleDebug a assembleDebugAndroidTest: oba APK sa úspešne zostavili.
+- testDebugUnitTest: prešlo 69 testov logiky a ViewModelov, vrátane čakania
+  na zápis, neopakovania upozornenia a odolnosti voči chybe notifikácie.
+- Na emulátore prešli pôvodné scenáre databázy, histórie, výzvy, hernej
+  obrazovky a rekordu (35 testov) a nové kontroly obsahu a skutočného odoslania.
+- Zamietnuté povolenie bolo samostatne overené po jeho vypnutí. Test druhej
+  vetvy sa v opačnom režime povolenia podmienene preskakuje; oba režimy
+  sme preto spustili oddelene a pôvodný stav nakoniec obnovili.
+- Test studeného štartu najskôr odhalil príliš skoré použitie NavController.
+  Po doplnení kontroly currentRoute prešiel tento test aj všetkých 5 testov
+  histórie v novom behu. ID bolo spracované iba raz a návrat detail neotvoril znovu.
+- Spolu bolo v jednotlivých behoch úspešne overených 39 rôznych prístrojových
+  scenárov. Notifikačné testy upratali vlastné kanály a upozornenia.
+- Kontrolný súčet profilu zostal nezmenený a pôvodné povolenie notifikácií
+  sa obnovilo. Použili sme install -r bez odinštalovania.
+- Databázové schémy sa nezmenili a git diff --check nemá chyby whitespace.
+Notifikačné testy používajú vlastné kanály a tagy a po sebe upratujú.
+Povolenie na emulátore meníme medzi samostatnými behmi, nie uprostred
+bežiaceho procesu testu. Na konci obnovíme pôvodný stav a overíme profil.
+To umožní preveriť skutočné doručenie aj blokovanie pri zamietnutí.
+
+Manuálny scenár:
+1. Na Domove pozri kartu Upozornenia a zvoľ Zapnúť upozornenia.
+2. Povoľ ich v systémovom dialógu.
+3. Prekonaj maratónsky rekord a počkaj na potvrdenie uloženia.
+4. Over notifikáciu so správnym skóre.
+5. Ťukni na ňu: otvorí sa detail príslušnej hry.
+6. Späť na históriu nemá detail znovu automaticky otvoriť.
+7. V systémových nastaveniach upozornenia vypni a vráť sa do aplikácie.
+8. Ďalší rekord sa stále uloží a zobrazí v aplikácii, systémové upozornenie
+   sa však pri vypnutom povolení nezobrazí.
+
+15. POSTUP A SCHVÁLENIE
+
+Pred týmto krokom približne 83 %, po pripravení približne 86 %.
+Prírastok predstavuje asi 3 percentuálne body za notifikáciu rekordu,
+povolenie a otvorenie jeho detailu. Ide o orientačný odhad, nie záruku bodov.
+WorkManager, pripomienky, zdieľanie a finálne odovzdanie ešte chýbajú.
+
+Nový aplikačný kód sme prešli po malých blokoch s kontrolnými otázkami.
+Používateľ schválil commit s dátumom 7. 12. 2026 večer; zvolený čas
+autora aj committera je 19:42 +0100. Push tohto kroku zatiaľ nebol schválený.
+Predchádzajúci commit 5f7ebaf bol na používateľov pokyn pushnutý.

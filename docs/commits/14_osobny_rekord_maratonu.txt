@@ -1,0 +1,207 @@
+AS_SZ - Krok 14: osobný rekord maratónu
+Spoločne vysvetlené a používateľom schválené na commit
+Stav dokumentu: 7. 12. 2026
+Základ: 6ddc4a6 - Track seven-day challenge and fix home navigation
+Navrhovaný názov: Track marathon personal best with safe database migration
+
+1. ČO PRIBÚDA
+
+Na Domove je nová karta „Osobný rekord maratónu“. Zobrazuje najvyšší počet
+správnych odpovedí zo všetkých uložených maratónov. Klasický kvíz tento
+rekord nemení. Pri prekonaní maxima výsledková obrazovka po úspešnom zápise
+zobrazí „Nový osobný rekord maratónu: X!“.
+
+Rovnaké skóre rekord neprekoná. Prvý kladný výsledok je prvý rekord;
+maratón skončený hneď prvou chybou s nulou správnych odpovedí neoslavujeme.
+Podmienka rekordu je nezávislá od 80-percentnej úspešnosti sedemdňovej výzvy.
+
+Tento krok ešte nepridáva systémovú notifikáciu. Pripravuje spoľahlivú
+informáciu o prekonaní rekordu, na ktorú nadviaže ďalší krok.
+
+2. SÚBORY NA NÁŠ VÝKLAD
+
+- CompletedQuiz.kt: nový návratový model QuizSaveResult.
+- QuizHistoryEntities.kt: uložený príznak rekordu pri konkrétnej hre.
+- QuizHistoryDao.kt: maximum maratónu a transakčné porovnanie pri zápise.
+- QuizHistoryDatabase.kt: verzia 2 a migrácia z verzie 1.
+- QuizHistoryRepository.kt: nové čítacie rozhranie a výsledok zápisu.
+- MarathonRecord.kt: stav karty a rozhranie zdroja rekordu.
+- MarathonRecordViewModel.kt: sledovanie maxima a spracovanie chyby.
+- MarathonRecordSection.kt: karta na Domove.
+- QuizViewModel.kt a QuizQuestionScreen.kt: potvrdenie rekordu po zápise.
+- MainActivity.kt: nový ViewModel a prepojenie domovskej obrazovky.
+- app/schemas/.../2.json: export novej databázovej schémy; 1.json ostáva.
+- app/build.gradle.kts: sprístupnenie exportovanej schémy testovaciemu APK.
+
+Testy pri učení aplikačného kódu preskočíme. Každý blok vysvetlenia bude
+mať uvedený názov súboru a odkaz naň.
+
+3. VÝSLEDOK ZÁPISU - CompletedQuiz.kt
+
+    data class QuizSaveResult(
+        val id: String,
+        val isNewMarathonRecord: Boolean = false
+    )
+
+saveQuiz teraz vracia QuizSaveResult namiesto samotného String ID.
+Stále dostaneme ID úspešne uloženého výsledku, navyše informáciu, či táto
+hra pri svojom uložení prekonala rekord. ViewModel nemusí maximum
+samostatne odhadovať alebo ho načítavať v druhej nesúvisiacej operácii.
+
+4. NOVÝ STĹPEC - QuizHistoryEntities.kt
+
+    @ColumnInfo(defaultValue = "0")
+    val isMarathonRecord: Boolean = false
+
+Tento stĺpec v quiz_results uchováva, či konkrétna hra pri svojom zápise
+prekonala maximum. Nie je to príznak, že navždy zostáva najvyššou hrou.
+Viac historických hier preto môže mať true: napríklad skoršie rekordy 5,
+potom 8 a neskôr 12 správnych odpovedí.
+
+Aktuálne maximum vždy vypočítame zo správnych odpovedí všetkých maratónov.
+Boolean Room ukladá ako INTEGER 0 alebo 1. Predvolená databázová hodnota 0
+sa zhoduje s Kotlin hodnotou false a je potrebná aj pre staré riadky.
+
+5. MAXIMUM - QuizHistoryDao.kt
+
+    SELECT COALESCE(MAX(correctAnswers), 0)
+    FROM quiz_results WHERE gameMode = 'marathon'
+
+MAX nájde najväčší počet správnych odpovedí. WHERE vylúči klasické hry.
+Ak nie je žiadny maratón, MAX vráti null. COALESCE ho nahradí nulou.
+
+observeMarathonBest vracia Flow<Int> na priebežné sledovanie Domovom.
+findMarathonBest je suspend funkcia na jednorazové porovnanie vo vnútri
+transakcie zápisu. Obe používajú rovnaký dotaz.
+
+6. NOVÝ REKORD V TRANSAKCII - QuizHistoryDao.kt
+
+saveQuiz najskôr overí, či hra s týmto ID už existuje. Ak áno, vráti jej
+pôvodné ID aj uložený príznak rekordu a nevloží žiadne ďalšie riadky.
+
+Pri novej hre vypočíta:
+
+    val isRecord = result.gameMode == "marathon" &&
+        result.correctAnswers > findMarathonBest()
+
+Používame >, nie >=. Vložíme result.copy(isMarathonRecord = isRecord),
+potom odpovede a vrátime QuizSaveResult(result.id, isRecord).
+
+Celé porovnanie a zápis zostávajú v jednej @Transaction. Dve súbežné
+ukladania sa preto nemôžu obidve rozhodovať podľa nezávisle načítaného
+starého maxima mimo zápisu. Pri chybe odpovedí sa vráti späť aj rodičovská hra.
+
+Uložený príznak je dôležitý pre retry. Ak pôvodný zápis už prebehol, jeho
+opakovanie vie vrátiť pôvodné oznámenie aj po neskoršom vyššom rekorde.
+Nevytvorí duplicitnú hru. Zobrazenie nového rekordu patrí k tej konkrétnej hre.
+
+7. MIGRÁCIA 1 -> 2 - QuizHistoryDatabase.kt
+
+Databáza má teraz version = 2 a registruje MIGRATION_1_2:
+
+    ALTER TABLE quiz_results
+    ADD COLUMN isMarathonRecord INTEGER NOT NULL DEFAULT 0
+
+Pridáme jediný stĺpec bez mazania tabuliek. Existujúce hry aj odpovede
+zostanú uložené a staré výsledky dostanú false. Ich skóre sa stále zúčastňuje
+výpočtu MAX, takže používateľ nepríde o doterajšie osobné maximum.
+Starým hrám dodatočne neprideľujeme historické oznámenia o prekonaní rekordu.
+
+Builder používa .addMigrations(MIGRATION_1_2). Nepoužívame odinštalovanie
+ani fallbackToDestructiveMigration. Room po migrácii kontroluje novú schému.
+Export 1.json zostáva nezmenený a vedľa neho pribudol 2.json.
+
+Primárny zdroj: https://developer.android.com/training/data-storage/room/migrating-db-versions
+Projekt používa Room 2.8.5; manuálna migrácia používa SupportSQLiteDatabase.
+
+8. REPOSITORY - QuizHistoryRepository.kt
+
+Repository implementuje aj MarathonRecordDataSource a odovzdáva jeho
+observeMarathonBest do DAO. saveQuiz ďalej mapuje hru a odpovede rovnako
+ako predtým, ale priamo vráti celý QuizSaveResult z transakcie DAO.
+
+9. STAV A ČÍTANIE - MarathonRecord.kt, MarathonRecordViewModel.kt
+
+MarathonRecordUiState obsahuje bestScore, isLoading a error.
+MarathonRecordDataSource opisuje observeMarathonBest(): Flow<Int>.
+
+ViewModel používa MutableStateFlow a verejné asStateFlow, podobne ako
+história a výzva. V init zavolá loadRecord. Funkcia zruší staré recordJob,
+zapne načítavanie a vo viewModelScope zbiera nové maximum z Repository.
+Po ensureActive uloží bestScore a vypne načítavanie.
+
+Nový uložený maratón sa preto prejaví na Domove automaticky. Pri chybe
+zobrazíme „Rekord sa nepodarilo načítať.“ a retry znova volá loadRecord.
+CancellationException sa znovu vyhodí, rovnako ako v ostatných ViewModeloch.
+
+10. POTVRDENIE PO HRE - QuizViewModel.kt
+
+QuizUiState má nový isNewMarathonRecord, predvolene false. Pri novej hre
+aj návrate sa vynuluje, aby nová hra neprevzala oznámenie starej.
+
+    val saved = history.saveQuiz(result)
+
+Po úspechu a pôvodnej kontrole pendingResult === result nastavíme
+savedResultId = saved.id a isNewMarathonRecord = saved.isNewMarathonRecord.
+O rekorde teda rozhodujú potvrdené databázové údaje, nie iba dočasné skóre
+ešte neuloženého výsledku. Počas zápisu ani pri chybe rekord neoznamujeme.
+
+11. VÝSLEDKOVÁ OBRAZOVKA - QuizQuestionScreen.kt
+
+Vo vetve úspešne uloženého výsledku zobrazíme „Výsledok je uložený.“.
+Ak je isNewMarathonRecord true, pridáme text s počtom správnych odpovedí.
+Rovnaké skóre ako doterajšie maximum tento príznak nemá.
+Pri opakovaní už úspešného zápisu pôvodná ochrana savedResultId zabráni
+ďalšiemu volaniu zápisu zo zobrazenej výsledkovej obrazovky.
+
+12. DOMOV - MarathonRecordSection.kt, MainActivity.kt
+
+MarathonRecordSection zbiera stav cez collectAsStateWithLifecycle.
+MarathonRecordCard zobrazí načítavanie, chybu s tlačidlom obnovy,
+výzvu na prvý kladný rekord alebo najvyšší počet správnych odpovedí.
+
+MainActivity vytvorí MarathonRecordViewModel cez factory s tým istým
+historyRepository. Odovzdá ho cez BottomNavigation do HomeScreen.
+Nová karta je pod sedemdňovou výzvou v už posúvateľnom obsahu.
+
+13. OVERENIE
+
+Overené 7. 12. 2026:
+- assembleDebug a assembleDebugAndroidTest: oba APK sa úspešne zostavili.
+- testDebugUnitTest: prešlo 65 testov logiky a ViewModelov, vrátane nových
+  kontrol oznámenia rekordu po zápise, nulovania a sledovania maxima.
+- Na emulátore prešlo 11 databázových testov vrátane migrácie 1 -> 2,
+  rovnakého skóre, ignorovania klasického režimu, retry a súbežných zápisov.
+- Na emulátore prešlo aj 5 testov histórie, 4 výzvy, 12 hernej obrazovky
+  a 3 novej karty rekordu. Spolu 35 prístrojových testov bez zlyhania.
+- Export 1.json ostal nezmenený a pribudol 2.json. Migrácia zachovala hru,
+  text otázky, možnosti, odpoveď aj doterajšie maximum.
+- Kontrolný súčet súboru profilu pred a po aktualizácii aj testoch zostal
+  rovnaký. Použili sme install -r bez odinštalovania.
+- git diff --check: bez chýb whitespace.
+Migračný test vytvára vlastný dočasný súbor podľa exportovanej schémy 1,
+vloží doň hru aj odpoveď, otvorí ho novou databázou s migráciou a overí
+zachovanie údajov aj maxima. Produkčnú históriu na tento účel neprepisuje.
+Ostatné testy používajú databázu v pamäti.
+
+Manuálny scenár:
+1. Na Domove pozri aktuálny rekord maratónu.
+2. Dokonči maratón s vyšším počtom správnych odpovedí a počkaj na uloženie.
+3. Vo výsledku má pribudnúť oznámenie o novom rekorde.
+4. Vráť sa Domov: karta má ukázať nové maximum.
+5. Rovnaký alebo nižší maratónsky výsledok rekord nemení.
+6. Ani vysoké skóre klasického kvízu maratónsky rekord nemení.
+7. Po reštarte zostáva rekord odvodený z Room.
+8. Aktualizácia z databázy 1 na 2 má zachovať staré hry aj odpovede.
+
+14. POSTUP A SCHVÁLENIE
+
+Pred týmto krokom približne 80 %, po pripravení približne 83 %.
+Prírastok predstavuje asi 3 percentuálne body za rekord, trvalé označenie
+a zobrazenie. Ide o orientačný funkčný odhad, nie garantované body.
+Notifikácie, WorkManager, zdieľanie a finálne odovzdanie ešte chýbajú.
+
+Nový kód sme prešli po malých blokoch s kontrolnými otázkami.
+Používateľ schválil commit aj push 7. 12. 2026 a zvolil dátum autora
+aj committera 7. 12. 2026 o 13:58 +0100.
+Predchádzajúci commit 6ddc4a6 bol na používateľov pokyn pushnutý.

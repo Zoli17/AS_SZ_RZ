@@ -1,0 +1,186 @@
+AS_SZ - Otazky a odpovede
+Odpovede su strucne, v rozsahu 1-2 viet.
+
+Q001 - 3. 12. 2026
+Otázka: Čo presne je profileDataStore a na čo slúži?
+Odpoveď: profileDataStore je nami pomenovaná rozširujúca vlastnosť Context, cez ktorú získame DataStore pre úložisko user_profile. Delegát preferencesDataStore spravuje vytvorenie a opätovné používanie tejto inštancie; samotné čítanie a zápis potom robíme cez data a edit.
+
+Q002 - 3. 12. 2026
+Otázka: Je profileDataStore premenná pridaná do kontextu, ktorá cez knižnicu sprístupňuje DataStore telefónu?
+Odpoveď: profileDataStore je rozširujúca vlastnosť, ktorá umožňuje zápis context.profileDataStore bez úpravy samotnej triedy Context. Pomocou delegáta preferencesDataStore získame DataStore pre vlastné úložisko tejto aplikácie s názvom user_profile, nie spoločné úložisko celého telefónu.
+
+Q003 - 3. 12. 2026
+Otázka: Môže mať jedna aplikácia viacero úložísk DataStore?
+Odpoveď: Áno, aplikácia môže mať napríklad samostatné DataStore úložisko user_profile pre profil a app_settings pre nastavenia, pričom každé používa iný súbor. Pre ten istý súbor však v jednom procese nesmú byť súčasne aktívne viaceré inštancie DataStore.
+
+Q004 - 3. 12. 2026
+Otázka: Čo je Flow a ako sa používa pri načítaní profilu?
+Odpoveď: Flow je asynchrónny prúd hodnôt, ktoré môže odberateľ postupne prijímať v čase. V našom projekte dataStore.data poskytne pri odbere aktuálne preferencie a potom ich aktualizácie, ktoré map prevedie na UserProfile.
+
+Q005 - 3. 12. 2026
+Otázka: Ako sa môžu údaje meniť, keď sú vlastnosti deklarované pomocou val?
+Odpoveď: val zabraňuje novému priradeniu danej premennej alebo vlastnosti, no nezaručuje nemennosť obsahu objektu, na ktorý odkazuje, napríklad MutableStateFlow. V našom profile zostávajú vlastnosti jedného UserProfile nezmenené, ale map vytvára nové objekty a ten istý Flow ich postupne poskytuje odberateľovi.
+
+Q006 - 3. 12. 2026
+Otázka: Ako krok za krokom prebehne zmena profilu, keď sú jeho vlastnosti a Flow deklarované pomocou val?
+Odpoveď: Po uložení nového mena DataStore poskytne nové preferencie a blok map sa vykoná znova, čím vytvorí nový UserProfile s novými hodnotami. Pôvodný objekt sa neupravuje a premenná profile stále odkazuje na ten istý Flow, cez ktorý odberateľ dostane nový objekt.
+
+Q007 - 3. 12. 2026
+Otázka: Pri aktualizácii údajov sa pôvodný UserProfile zahodí a vytvorí sa nový?
+Odpoveď: Pri prijatí zmenených preferencií blok map vytvorí nový UserProfile a odberateľ ho môže použiť ako aktuálny profil. Pôvodný objekt sa neupravuje ani okamžite nemaže; keď už naň nič neodkazuje, jeho pamäť môže automaticky uvoľniť garbage collector.
+
+Q008 - 3. 12. 2026
+Otázka: Čo je Flow a akú konkrétnu úlohu má pri našom profile?
+Odpoveď: Flow si môžeš predstaviť ako prúd, cez ktorý odberateľ postupne dostáva hodnoty, napríklad aktuálny profil a jeho ďalšie aktualizácie. V našom kóde DataStore poskytuje nastavenia, map ich mení na UserProfile a výsledný Flow ich odovzdáva ViewModelu, ktorý ho odoberá.
+
+Q009 - 3. 12. 2026
+Otázka: Čo znamená odoberanie hodnôt z Flow?
+Odpoveď: Odoberanie znamená, že spustíš kód, ktorý prijíma hodnoty z Flow a pri každej prijatej hodnote vykoná určený blok. V našom ViewModeli to robí collect: prijme profil a aktualizuje podľa neho stav obrazovky, pričom nič z DataStore neodstraňuje.
+
+Q010 - 3. 12. 2026
+Otázka: Čo presne znamená celý zápis val profile: Flow<UserProfile> = dataStore.data.map { preferences -> UserProfile(...) }?
+Odpoveď: Vlastnosť profile obsahuje Flow profilov, ktoré vzniknú premenou nastavení poskytovaných cez dataStore.data. Pri prijatí nastavení ich blok map nazve preferences, prečíta meno a avatar cez kľúče, použije predvolené hodnoty pre chýbajúce údaje a vráti nový UserProfile.
+
+Q011 - 3. 12. 2026
+Otázka: Ako sa údaje dostanú do DataStore a prečo pri ich čítaní vytvárame nový UserProfile?
+Odpoveď: Údaje do DataStore zapisuje funkcia saveProfile cez edit, zatiaľ čo pri prvom spustení chýbajúce údaje nahradia predvolené hodnoty bez ich automatického uloženia. Blok map prijaté páry kľúč-hodnota prevedie na nový UserProfile v pamäti, aby s nimi aplikácia mohla pracovať ako s jedným objektom.
+
+Q012 - 3. 12. 2026
+Otázka: Vytvára saveProfile pri zmene údajov nový objekt UserProfile?
+Odpoveď: Funkcia saveProfile nový UserProfile priamo nevytvára, ale cez dataStore.edit upraví a uloží hodnoty pod príslušnými kľúčmi. Keď DataStore poskytne zmenené nastavenia cez Flow, nový UserProfile z nich vytvorí až blok map.
+
+Q013 - 3. 12. 2026
+Otázka: Ako môžeme meniť uložené údaje, keď sú kľúče v objekte Keys deklarované pomocou val?
+Odpoveď: Keys.NAME a Keys.AVATAR_ID sú nemenné kľúče, nie samotné uložené meno a číslo avatara. Zápis preferences[Keys.NAME] = name mení hodnotu pod týmto kľúčom v upraviteľných nastaveniach, pričom samotný kľúč zostáva rovnaký.
+
+Q014 - 3. 12. 2026
+Otázka: Čo je ViewModel a akú úlohu má v našej aplikácii?
+Odpoveď: ViewModel je trieda, ktorá spravuje stav a logiku pre používateľské rozhranie a komunikuje s Repository. Náš ProfileViewModel načítava a ukladá profil, poskytuje stav obrazovke a prežije bežné znovuvytvorenie aktivity pri otočení displeja, nie však ukončenie procesu aplikácie.
+
+Q015 - 3. 12. 2026
+Otázka: Čo je MutableStateFlow a prečo ho používame vo ViewModeli?
+Odpoveď: MutableStateFlow je meniteľný držiteľ aktuálnej hodnoty, ktorého zmeny môžu ďalšie časti programu sledovať. V našom ViewModeli obsahuje ProfileUiState; ViewModel ho aktualizuje cez _uiState a obrazovka dostáva pohľad na čítanie cez uiState.
+
+Q016 - 3. 12. 2026
+Otázka: Je ViewModel prepojením medzi obrazovkou a Repository?
+Odpoveď: Áno, ViewModel prijíma udalosti z obrazovky, komunikuje s Repository a pripravuje stav, ktorý obrazovka zobrazí. MutableStateFlow je nástroj vo vnútri ViewModelu na držanie a sledovanie zmien tohto stavu.
+
+Q017 - 3. 12. 2026
+Otázka: Spúšťa viewModelScope.launch korutinu a prijíma repository.profile.collect profily vytvorené mapovaním v ProfileRepository?
+Odpoveď: Áno, viewModelScope.launch spustí korutinu patriacu ViewModelu, v ktorej sa pri čakaní na údaje môže vykonávanie pozastaviť bez blokovania hlavného vlákna; samotné launch však automaticky nepresúva všetok kód na iné vlákno. repository je dodaná inštancia ProfileRepository a collect prijíma aktuálny profil aj jeho aktualizácie, ktoré tam blok map vytvorí z nastavení DataStore.
+
+Q018 - 3. 12. 2026
+Otázka: Čo znamená override fun onCreate v MainActivity?
+Odpoveď: fun deklaruje funkciu a override označuje vlastnú implementáciu funkcie zdedenej z rodičovskej triedy. onCreate je funkcia životného cyklu, ktorú Android zavolá pri vytvorení novej inštancie aktivity, aby sa pripravilo jej fungovanie a rozhranie.
+
+Q019 - 3. 12. 2026
+Otázka: Čo znamená parameter savedInstanceState: Bundle? vo funkcii onCreate?
+Odpoveď: savedInstanceState je názov parametra typu Bundle, ktorý môže obsahovať predtým uložený stav aktivity, napríklad pri jej obnovení po otočení displeja. Otáznik povoľuje null, keď takýto stav nie je dostupný; nejde o používateľský profil uložený v DataStore.
+
+Q020 - 3. 12. 2026
+Otázka: Čo vykonáva super.onCreate(savedInstanceState)?
+Odpoveď: super.onCreate zavolá implementáciu onCreate v rodičovskej triede, ktorou je pri našej MainActivity trieda ComponentActivity. Odovzdá jej rovnaký savedInstanceState, aby prebehla potrebná inicializácia podporovaná rodičovskou triedou.
+
+Q021 - 4. 12. 2026
+Otázka: Kde sa nastavuje počiatočná hodnota isSaving, ktorú v ProfileScreen negujeme cez !isSaving?
+Odpoveď: Predvolená hodnota isSaving = false je definovaná v ProfileUiState a použije sa pri vytvorení MutableStateFlow(ProfileUiState()) vo ViewModeli. Do ProfileScreen sa dostane ako parameter zo state.isSaving; operátor ! ju iba obráti pre enabled, nemení samotný stav.
+
+Q022 - 4. 12. 2026
+Otázka: Je message v zápise error?.let { message -> ... } lokálny názov pre chybový text?
+Odpoveď: Áno, ak error nie je null, let odovzdá jeho hodnotu ako parameter bloku, ktorý sme pomenovali message a ktorý je dostupný iba v tomto bloku. Zápis text = message odovzdá tento text komponentu Text na zobrazenie; nevytvára nový chybový text ani ho neukladá do DataStore.
+
+Q023 - 4. 12. 2026
+Otázka: Ktorý blok sa vykoná pri zápise error?.let { message -> Text(...) }?
+Odpoveď: Ak error nie je null, vykoná sa telo medzi zloženými zátvorkami za šípkou, teda volanie Text s hodnotou message a chybovou farbou. Ak je error null, bezpečné volanie ?. preskočí celý let a tento text sa nevykreslí.
+
+Q024 - 4. 12. 2026
+Otázka: Čo je Gson a ako približne funguje v našej aplikácii?
+Odpoveď: Gson je knižnica, ktorá prevádza text vo formáte JSON na objekty a vie robiť aj opačný prevod. V našom projekte ho Retrofit používa cez GsonConverterFactory na premenu odpovede servera na CategoriesResponse a TriviaCategory, pričom SerializedName prepája odlišné názvy JSON polí a vlastností.
+
+Q025 - 4. 12. 2026
+Otázka: Ako sú prepojené TriviaApi a TriviaNetwork?
+Odpoveď: TriviaApi je rozhranie opisujúce dostupné požiadavky, ich cesty, parametre a návratové typy. TriviaNetwork nakonfiguruje Retrofit a cez create(TriviaApi::class.java) vytvorí implementáciu tohto rozhrania, ktorú sprístupní ako TriviaNetwork.api.
+
+Q026 - 4. 12. 2026
+Otázka: Vytvára private val api: TriviaApi v konštruktore QuizRepository nový API objekt?
+Odpoveď: Nie, konštruktor tým prijíma existujúci objekt typu TriviaApi a uchováva odkaz naň ako privátnu vlastnosť api. V našom projekte volanie QuizRepository(TriviaNetwork.api) vytvorí nové Repository, ale odovzdá mu už pripravený API objekt z TriviaNetwork.
+
+Q027 - 6. 12. 2026
+Otázka: Prečo na ukončenie načítavania nestačí questionsJob = null a potrebujeme aj cancel()?
+Odpoveď: questionsJob = null iba odstráni náš odkaz na úlohu, ale korutina môže naďalej bežať vo viewModelScope. cancel() jej oznámi zrušenie, na ktoré reaguje podporované čakanie alebo kontrola ensureActive, aby už nepoužila oneskorený výsledok.
+
+Q028 - 6. 12. 2026
+Otázka: Sú testy súčasťou bežnej aplikácie alebo iba overujú jej funkčnosť?
+Odpoveď: Testy sú súčasťou projektu, ale kód zo src/test a src/androidTest sa nepribaľuje do bežného aplikačného APK. Lokálne testy bežia na počítači a prístrojové testy cez samostatný testovací APK na zariadení alebo emulátore overujú správanie aplikácie.
+
+Q029 - 6. 12. 2026
+Otázka: Prečo si aplikácia po reštarte nezapamätala profil?
+Odpoveď: Používateľ zaznamenal stratu profilu na emulátore po Run, ale samotné Run má pri aktualizácii existujúcej aplikácie zachovať údaje DataStore. Zistený čas prvej inštalácie 6. 12. o 17:36 ukazuje čerstvú inštaláciu, takže pravdepodobne došlo k odinštalovaniu a opätovnej inštalácii; čo ju vyvolalo, zatiaľ nie je potvrdené.
+
+Q030 - 6. 12. 2026
+Otázka: Koľko percent zadania je približne dokončených?
+Odpoveď: Po kroku 07 odhadujeme dokončenie celého zadania približne na 40 %, keďže profil, konfigurácia, API a základné hranie už fungujú. Chýbajú najmä časovač, plný maratón, Room s históriou, gamifikácia, notifikácie, zdieľanie a finálna dokumentácia; percento nie je zárukou bodového hodnotenia.
+
+Q031 - 6. 12. 2026
+Otázka: Spustí sa dočítavanie ďalších otázok pri desiatich zostávajúcich otázkach alebo po piatich sekundách?
+Odpoveď: Dočítavanie sa spustí pri najviac desiatich zostávajúcich otázkach; päť sekúnd predstavuje iba minimálny odstup od predchádzajúcej požiadavky, nie pravidelný interval dočítavania. Ak už odstup uplynul, požiadavka sa odošle hneď, inak korutina počká iba chýbajúci čas.
+
+Q032 - 6. 12. 2026
+Otázka: Čo znamená position v triede QuizAnswerEntity?
+Odpoveď: position je poradie vyhodnotenej otázky v konkrétnej hre počítané od nuly, takže prvá otázka má 0 a druhá 1. Pomocou tejto hodnoty vieme neskôr zoradiť záznamy odpovedí do poradia, v akom ich hráč odohral; nejde o index zvolenej možnosti.
+
+Q033 - 6. 12. 2026
+Otázka: Prečo v jednej hre nemôžu byť uložené dve odpovede s rovnakou hodnotou position?
+Odpoveď: Jedna pozícia predstavuje jednu konkrétnu odohratú otázku a k nej ukladáme iba jeden konečný výber alebo vypršanie času, takže dva riadky na tej istej pozícii by znamenali duplicitný alebo nejednoznačný záznam. Jedinečný index dvojice quizId a position túto duplicitu odmietne; rovnaká pozícia v rôznych hrách je povolená.
+
+Q034 - 6. 12. 2026
+Otázka: Čo znamená DAO a akú úlohu má v našej aplikácii?
+Odpoveď: DAO je skratka Data Access Object a označuje objekt na prístup k údajom v databáze. V QuizHistoryDao definujeme čítanie a zápis hier aj odpovedí, implementáciu vytvorí Room a tieto funkcie používa QuizHistoryRepository.
+
+Q035 - 7. 12. 2026
+Otázka: Odkiaľ dostane funkcia observeResults v Repository objekt HistoryFilters?
+Odpoveď: Objekt filtrov je súčasťou HistoryUiState a HistoryViewModel ho vo funkcii loadResults získa cez _uiState.value.filters, potom ho odovzdá volaním repository.observeResults(filters). Zápis filters: HistoryFilters v parametri Repository iba určuje názov a typ prijatého argumentu, sám nový objekt nevytvára.
+
+Q036 - 7. 12. 2026
+Otázka: Prečo nefungovalo prepnutie na Domov z kvízu cez dolnú navigáciu?
+Odpoveď: Pri Domove sa cez restoreState = true obnovoval uložený navigačný zásobník s kvízom, takže domovská obrazovka nezostala zobrazená. V MainActivity.kt preto obnovovanie povoľujeme iba pre ostatné záložky cez restoreState = route != Destns.HOME; návrat z lobby aj aktívneho kvízu overil test na emulátore.
+
+Q037 - 8. 12. 2026
+Otázka: Čo predstavuje vlastnosť private val manager v triede AppNotifications?
+Odpoveď: manager uchováva odkaz na systémovú službu NotificationManager, ktorú získame cez context.getSystemService a používame na vytváranie a kontrolu notifikačných kanálov. private obmedzuje prístup na triedu AppNotifications a val znamená, že odkaz nemôžeme neskôr nahradiť iným; metódy správcu však môžeme naďalej volať.
+
+Q038 - 8. 12. 2026
+Otázka: Ako funguje Intent pri kliknutí na notifikáciu o rekorde?
+Odpoveď: Intent je objekt s pokynom otvoriť MainActivity a s priloženým ID hry; jeho vytvorenie samo aktivitu neotvorí, cez PendingIntent ho neskôr vykoná Android po kliknutí na notifikáciu. MainActivity prečíta priložené ID a náš navigačný kód otvorí Históriu a detail príslušnej hry.
+
+Q039 - 8. 12. 2026
+Otázka: Odkiaľ pochádza PendingIntent a kto vykoná jeho pokyn po kliknutí na notifikáciu?
+Odpoveď: PendingIntent je trieda Android SDK dostupná cez import android.app.PendingIntent; volaním getActivity získame objekt umožňujúci neskoršie otvorenie aktivity podľa pripraveného Intentu. Po kliknutí na notifikáciu tento pokyn vykoná systém Android, pričom QuizRepository zabezpečuje získavanie kvízových údajov a kliknutie na notifikáciu nespracúva.
+
+Q040 - 8. 12. 2026
+Otázka: Prečo Android Studio označovalo androidx.work v DailyReminderWorker červenou farbou?
+Odpoveď: Zostavenie aplikácie aj kompilácia testov prešli, takže knižnica WorkManager bola pre Gradle dostupná; pravdepodobne išlo o ešte neaktualizovanú synchronizáciu alebo index Android Studia po pridaní závislosti. Používateľ následne potvrdil, že problém zmizol, bez potreby zmeniť zdrojový kód.
+
+Q041 - 8. 12. 2026
+Otázka: Čo robí isAfter v podmienke !finished.isAfter(now)?
+Odpoveď: finished.isAfter(now) vráti true, ak je okamih dokončenia hry neskorší než aktuálny okamih now. Znak ! výsledok obráti, takže podmienka prijme dokončenie v minulosti alebo presne teraz a odmietne budúci čas.
+
+Q042 - 8. 12. 2026
+Otázka: Kedy funkcia dailyReminderDay vráti null?
+Odpoveď: Funkcia vráti null, ak je miestny čas mimo intervalu 18:00 až 21:59, ak už bola pripomienka dnes odoslaná alebo ak existuje dnes dokončená hra, ktorej čas dokončenia nie je v budúcnosti. null znamená, že teraz pripomienku netreba; inak funkcia vráti dnešný dátum.
+
+Q043 - 8. 12. 2026
+Otázka: Ukončí return Result.success() kontrolu, ak používateľ dnes už hral alebo mu bola odoslaná pripomienka?
+Odpoveď: Áno, pri výsledku null z dailyReminderDay sa vykoná return Result.success(), takže doWork skončí bez odoslania upozornenia; rovnako skončí aj mimo večerného intervalu. Ukončenie spôsobuje return, kým Result.success() iba oznamuje WorkManageru úspešné vykonanie tejto kontroly a neruší ďalšie periodické kontroly.
+
+Q044 - 8. 12. 2026
+Otázka: Aké profilové obrázky povoľuje zadanie a musíme pridať výber z galérie?
+Odpoveď: Zadanie umožňuje buď výber obrázka cez PickVisualMedia, alebo sadu predpripravených avatarov, takže galéria nie je povinná. Emoji nahrádzame tromi vektorovými portrétmi v drawable XML a existujúce uložené ID 0, 1, 2 zachovávame.
+
+Q045 - 8. 12. 2026
+Otázka: Prečo nebolo vidieť emulátor pri spúšťaní aplikácie?
+Odpoveď: Po automatických testoch zostal pôvodne spustený s parametrom -no-window, ktorý skryje jeho okno. Android Studio ho následne spustilo ako vstavané zariadenie a viditeľný obraz sa nachádza v paneli Running Devices.
+
+Q046 - 8. 12. 2026
+Otázka: Zachová aplikácia údaje pri otočení obrazovky a spôsobuje čierny obraz emulátor?
+Odpoveď: Pri skutočnom otočení sa zachovalo rozpracované meno aj otázka, skóre a pokračujúci čas kvízu. Emulátor s Androidom 17 však zobrazil čierny obraz aplikácie bez nového pádu, preto treba príčinu vykresľovania potvrdiť porovnaním s iným zariadením.

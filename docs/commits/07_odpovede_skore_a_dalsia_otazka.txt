@@ -1,0 +1,278 @@
+AS_SZ - Krok 07: výber odpovede, skóre a ďalšia otázka
+Spoločne vysvetlené a používateľom schválené na commit
+Stav dokumentu: 6. 12. 2026
+Základ: 54cdb04 - Start quiz with selected settings and load questions
+Navrhovaný názov: Add answer selection, scoring and question progression
+
+1. ČO PRIBÚDA PRE POUŽÍVATEĽA
+
+Po načítaní otázok už používateľ môže kliknúť na jednu z možností.
+Odpoveď sa okamžite vyhodnotí a aktualizuje sa počet správnych alebo
+nesprávnych odpovedí. Možnosti sa uzamknú, aby sa tá istá otázka
+nezapočítala opakovane. Správna odpoveď a používateľov výber dostanú
+farebné aj textové označenie.
+
+Po odpovedi sa zobrazí „Ďalšia otázka“. Na poslednej je namiesto toho
+„Dokončiť kvíz“. Dokončenie zobrazí jednoduchý súhrn správnych a nesprávnych
+odpovedí v existujúcej obrazovke. Samostatnú výsledkovú obrazovku a ďalšie
+štatistiky môžeme rozšíriť v nasledujúcom kroku.
+
+Tento krok ešte nemá časovač, meranie trvania, ukladanie do Room ani
+históriu jednotlivých odpovedí. Maratón stále načíta jednu dávku a v tomto
+kroku používa rovnaké prechádzanie otázok; ukončenie pri prvej chybe
+a nekonečné dočítavanie sú samostatné ďalšie časti zadania.
+
+2. SÚBORY NA SPOLOČNÉ VYSVETLENIE
+
+- QuizViewModel.kt: nové vlastnosti QuizUiState, funkcie selectAnswer
+  a nextQuestion a nulovanie herného priebehu.
+- QuizQuestionScreen.kt: aktuálna otázka podľa indexu, klikateľné možnosti,
+  označenie odpovede, skóre, ďalšia otázka a dokončenie.
+- MainActivity.kt: odovzdanie dvoch nových callbackov do obrazovky.
+
+Testy v src/test a src/androidTest zostávajú kontrolnou súčasťou projektu;
+podľa tvojho pokynu ich pri výučbe preskočíme. Tvoje existujúce komentáre
+a poznámky sa zachovávajú. Komentárové úpravy v ďalších súboroch nie sú
+potrebné na tento funkčný krok a automaticky sa necommitujú.
+
+3. NOVÉ VLASTNOSTI STAVU
+
+    val currentQuestionIndex: Int = 0
+    val selectedOptionIndex: Int? = null
+    val correctAnswers: Int = 0
+    val incorrectAnswers: Int = 0
+    val isQuizFinished: Boolean = false
+
+currentQuestionIndex určuje pozíciu otázky v zozname. Indexovanie začína
+nulou, takže 0 je prvá otázka. Už nesledujeme vždy firstOrNull, ale otázku
+na konkrétnej pozícii.
+
+selectedOptionIndex je index zvolenej možnosti. null znamená, že aktuálna
+otázka ešte nemá odpoveď. Hodnota 0 je platná prvá možnosť, nie stav bez
+odpovede. Tento rozdiel je dôležitý pri kontrole, či sa môže pokračovať.
+
+correctAnswers a incorrectAnswers držia priebežné počty. isQuizFinished
+odlišuje dokončenú hru od zobrazenej otázky; config zostáva nenulové,
+aby sa výsledok nezamenil za lobby.
+
+4. PREPOJENIE OBRAZOVKY A VIEWMODELU
+
+V MainActivity sme do QuizQuestionScreen doplnili:
+
+    onSelectAnswer = viewModel::selectAnswer
+    onNextQuestion = viewModel::nextQuestion
+
+V obrazovke majú parametre typ:
+
+    onSelectAnswer: (Int) -> Unit
+    onNextQuestion: () -> Unit
+
+Prvý prijíma číslo možnosti, druhý nepotrebuje argument. Obrazovka sama
+nepočíta skóre. Oznámi udalosť ViewModelu a následne zobrazí nový stav,
+ktorý dostane cez uiState. Ide o rovnaký princíp ako pri onSave profilu.
+
+    kliknutie na možnosť
+        -> onSelectAnswer(index)
+        -> viewModel.selectAnswer(index)
+        -> nový QuizUiState
+        -> nové označenie možností a skóre
+
+5. SELECTANSWER: NAJPRV OVERENIE
+
+    _uiState.update { state ->
+        val question = state.questions.getOrNull(state.currentQuestionIndex)
+        // kontrola, či prijmeme odpoveď
+    }
+
+getOrNull vráti položku na požadovanom indexe alebo null pri neplatnom
+indexe. Tak sa vyhneme pádu pri prázdnom zozname alebo chybnom stave.
+
+Odpoveď neprijmeme, ak:
+- chýba konfigurácia hry,
+- otázky sa ešte načítavajú,
+- je aktívna chyba načítania,
+- hra už skončila,
+- na otázku už používateľ odpovedal,
+- aktuálna otázka neexistuje,
+- prijatý index nie je v rozsahu možností.
+
+    return@update state
+
+Toto je návrat z lambdy odovzdanej funkcii update. Vráti sa doterajší
+stav bez zmeny. Zavináč pomenúva, z ktorého bloku sa vraciame; nejde
+o ukončenie aplikácie ani o návrat do lobby.
+
+Kontroly sú priamo v logike, nie iba v enabled na obrazovke. Aj keby
+funkcia dostala opakované alebo neplatné volanie, skóre sa nepoškodí.
+
+6. SELECTANSWER: POROVNANIE A NOVÝ STAV
+
+    val isCorrect = optionIndex == question.correctOptionIndex
+
+Porovnávame index zvolenej možnosti s indexom správnej odpovede,
+ktorý už vypočítalo Repository po zamiešaní možností. Texty nemusíme
+znovu porovnávať a možnosti pri kliknutí znovu nemiešame.
+
+    state.copy(
+        selectedOptionIndex = optionIndex,
+        correctAnswers = state.correctAnswers + if (isCorrect) 1 else 0,
+        incorrectAnswers = state.incorrectAnswers + if (isCorrect) 0 else 1
+    )
+
+Ak je odpoveď správna, pripočíta sa 1 k správnym a 0 k nesprávnym.
+Pri nesprávnej je to opačne. copy vytvorí nový stav so zapamätaným výberom.
+Index otázky sa tu nemení: používateľ má najprv čas pozrieť si vysvetlené
+označenie správnej a zvolenej odpovede a až potom pokračuje.
+
+Príklad:
+    options = ["3", "4", "5", "7"]
+    correctOptionIndex = 1
+    kliknutie na "4" -> optionIndex = 1 -> isCorrect = true
+    selectedOptionIndex = 1, correctAnswers sa zvýši o 1
+
+Druhý klik na ktorúkoľvek možnosť už zastaví kontrola nenulového
+selectedOptionIndex. Preto sa jedna otázka započíta len raz.
+
+7. NEXTQUESTION A DOKONČENIE
+
+Funkcia nextQuestion najprv odmietne pokračovanie, ak hra nie je pripravená,
+už je dokončená alebo ešte nebola vybraná odpoveď. Otázku teda nemožno
+preskočiť priamym volaním funkcie bez výberu.
+
+    if (state.currentQuestionIndex == state.questions.lastIndex) {
+        state.copy(isQuizFinished = true)
+    } else {
+        state.copy(
+            currentQuestionIndex = state.currentQuestionIndex + 1,
+            selectedOptionIndex = null
+        )
+    }
+
+lastIndex je index poslednej položky, napríklad 9 pri desiatich otázkach.
+Po poslednej otázke sa index už nezvýši mimo rozsahu: nastaví sa príznak
+dokončenia. Pri bežnej ďalšej otázke zvýšime index a odstránime predošlý
+výber, aby sa nová otázka dala zodpovedať. Skóre zostáva zachované.
+
+Po dokončení ďalšie volania selectAnswer a nextQuestion nemenia výsledok.
+Obrazovka zároveň skryje otázku aj tlačidlo ďalšieho kroku a ukáže súhrn.
+
+8. VÝBER AKTUÁLNEJ OTÁZKY A STAV ODPOVEDE
+
+    val question = state.questions.getOrNull(state.currentQuestionIndex)
+    val hasAnswered = state.selectedOptionIndex != null
+
+question sa odvodzuje zo zoznamu a indexu, nie z ďalšej samostatne
+ukladanej kópie. hasAnswered je jednoduchá odvodená hodnota pre UI.
+Ani jedna z týchto lokálnych hodnôt sama nemení ViewModel.
+
+Text poradia je:
+    "Otázka ${state.currentQuestionIndex + 1} z ${state.questions.size}"
+
+Pre používateľa teda zobrazíme 1 namiesto indexu 0. Správny index možností
+v dátach sa tým nemení. Pri otázke vidno aj priebežný počet správnych
+a nesprávnych odpovedí.
+
+9. KLIKATEĽNÉ MOŽNOSTI
+
+    OutlinedCard(
+        onClick = { onSelectAnswer(index) },
+        enabled = !hasAnswered,
+        ...
+    )
+
+Karta zavolá callback s indexom možnosti. enabled dovolí kliknutie len
+pred prvou odpoveďou. Po prijatí nového stavu sa všetky možnosti uzamknú.
+Na ďalšej otázke sa vybraný index vynuluje a karty sa znovu sprístupnia.
+
+Obrazovka používa dve odvodené hodnoty:
+    isCorrectOption = hasAnswered && index == question.correctOptionIndex
+    isSelectedOption = index == state.selectedOptionIndex
+
+Pred odpoveďou sa správna možnosť neprezrádza. Po odpovedi dostane správna
+možnosť zelené pozadie CorrectAnswerContainer a tmavozelený text
+OnCorrectAnswerContainer. Nesprávne zvolená možnosť dostane červené pozadie
+IncorrectAnswerContainer a tmavočervený text OnIncorrectAnswerContainer.
+Tieto farby sú definované v ui/theme/Color.kt a nemenia sa podľa tapety telefónu.
+Správna možnosť má text „Správna odpoveď“ a výber má text „Tvoja odpoveď“.
+Ak vybral správne, na rovnakej karte môžu byť oba texty.
+
+Textové označenie dopĺňa farby, aby výsledok nebol zrozumiteľný iba podľa
+farby. Pri CardDefaults.outlinedCardColors nastavujeme aj disabled farby,
+pretože karty sú po odpovedi vypnuté a ich označenie má zostať čitateľné.
+
+10. ĎALŠIA OTÁZKA A SÚHRN V ROZHRANÍ
+
+Tlačidlo ďalšieho kroku sa zobrazí iba po odpovedi, pri existujúcej otázke,
+bez chyby a mimo načítavania alebo dokončeného stavu. Volá onNextQuestion.
+
+Na poslednej otázke má text „Dokončiť kvíz“, inak „Ďalšia otázka“.
+Zostáva mimo LazyColumn, podobne ako „Späť na nastavenia“, takže ho
+netreba hľadať na konci dlhej otázky.
+
+Vetva state.isQuizFinished má v when prednosť pred zobrazením otázky.
+Zobrazí „Kvíz dokončený“ a konečné počty. Hra pritom zostáva v kvízovej
+časti aplikácie, kým používateľ nezvolí návrat do nastavení.
+
+11. POSÚVANIE PRI ZMENE OTÁZKY
+
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(state.currentQuestionIndex, state.isQuizFinished) {
+        listState.scrollToItem(0)
+    }
+
+rememberLazyListState uchováva stav posúvateľného zoznamu. LaunchedEffect
+spustí blok pri vstupe do kompozície a pri zmene uvedených kľúčov.
+Tu teda pri novej otázke alebo dokončení posunieme obsah na začiatok,
+aby používateľ neostal na spodku predchádzajúceho dlhého zoznamu.
+
+Ide o UI efekt pre posun, nie získavanie otázok z API. Načítanie naďalej
+riadi ViewModel. LazyColumn dostáva tento listState cez parameter state.
+
+12. NOVÝ ŠTART A NÁVRAT
+
+startQuiz aj returnToLobby nastavujú index na 0, výber na null,
+počty na 0 a isQuizFinished na false. Nová hra preto nezačína so skóre
+alebo označenou odpoveďou z predošlej hry. Pôvodné rušenie questionsJob
+a ochrana pred oneskorenými odpoveďami zostávajú zachované.
+
+13. OVERENIE A MANUÁLNY SCENÁR
+
+Overené 6. 12. 2026:
+- assembleDebug: zostavenie debug APK úspešné.
+- testDebugUnitTest: všetkých 15 testov QuizViewModel prešlo bez chyby
+  (7 nových kontrol výberu, skóre, prechodu a nulovania hry).
+- compileDebugAndroidTestKotlin: testovací kód sa úspešne skompiloval.
+- connectedDebugAndroidTest: všetkých 6 testov QuizQuestionScreen prešlo
+  na emulátore Pixel_7, vrátane 2 nových scenárov odpovedania a dokončenia.
+Testy používajú pripravené otázky; nepotvrdzujú dostupnosť živého API.
+Pri našom výklade sa venujeme iba aplikačným súborom uvedeným vyššie.
+
+Manuálny postup:
+1. Spusť klasický kvíz a pozri si prvú otázku.
+2. Zvoľ odpoveď. Skontroluj označenie a zvýšenie jediného počítadla.
+3. Skús zmeniť odpoveď: možnosti majú byť uzamknuté.
+4. Klikni na „Ďalšia otázka“. Má sa zmeniť otázka aj poradie, výber zmizne.
+5. Pokračuj po poslednú otázku a zvoľ „Dokončiť kvíz“.
+6. Over, že správne + nesprávne sa rovná počtu zodpovedaných otázok.
+7. Vráť sa do nastavení a začni znova: skóre má byť opäť nulové.
+
+14. PORADIE NÁŠHO VÝKLADU
+
+1. Päť nových vlastností QuizUiState.
+2. Callback onSelectAnswer a kliknutie na kartu.
+3. selectAnswer: kontroly, porovnanie a zvýšenie skóre.
+4. getOrNull, hasAnswered a označenie kariet.
+5. nextQuestion a príznak dokončenia.
+6. LaunchedEffect a posun na začiatok ďalšej otázky.
+7. Nulovanie priebehu a celý postup od štartu po dokončenie.
+
+Tvoje otázky priebežne pripisujeme do docs/studium/otazky_a_odpovede.txt,
+odpovede v denníku zostávajú v rozsahu jednej až dvoch viet.
+
+15. SCHVÁLENIE
+
+Aplikačný kód sme prešli po malých blokoch s kontrolnými otázkami.
+Používateľ schválil vytvorenie commitu 6. 12. 2026 a výslovne zvolil
+dátum autora aj committera 1. 12. 2026 o 17:14 +0100.
+Push nie je súčasťou tohto súhlasu.

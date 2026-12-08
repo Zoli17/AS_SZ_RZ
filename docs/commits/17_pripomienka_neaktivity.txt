@@ -1,0 +1,242 @@
+KROK 17 - PRIPOMIENKA PO DLHŠEJ NEAKTIVITE
+========================================
+
+1. ČO PRIBUDLO
+
+Ak používateľ aplikáciu tri dni neotvoril, večerná hodinová kontrola
+môže poslať pripomienku návratu. Hranicu troch dní sme zvolili ako
+konkrétne pravidlo pre požiadavku zadania na dlhšiu neaktivitu.
+Tri dni tu znamenajú uplynutých 72 hodín, nie iba rozdiel čísel dátumov.
+Medzi pripomienkami neaktivity musí znovu uplynúť aspoň 72 hodín.
+
+Používame tú istú periodickú prácu WorkManager ako v kroku 16.
+Nepridávame ďalší hodinový časovač ani druhý Worker. Existujúci
+DailyReminderWorker teraz vyberie jeden z dvoch druhov pripomienok.
+Najprv platí spoločná podmienka: večer, bez dnešného dokončeného testu
+a bez už odoslanej dnešnej pripomienky. Dlhšia neaktivita potom dostane
+prednosť pred dennou pripomienkou. Počas trojdňového odstupu neposielame
+namiesto nej dennú pripomienku, aby aplikácia používateľa nezahlcovala.
+
+Pripomienky naďalej vyžadujú dokončený profil a povolené notifikácie.
+Výsledky v Room, profil v user_profile aj schéma databázy zostávajú zachované.
+
+2. SÚBORY
+
+app/src/main/java/com/example/as_sz/
+- InactivityReminder.kt: model údajov, druh pripomienky a pravidlá;
+- InactivityReminderNotifications.kt: samostatný kanál a upozornenie;
+- DailyReminderRepository.kt: nové časové údaje v existujúcom DataStore;
+- DailyReminderWorker.kt: výber upozornenia a uloženie jeho odoslania;
+- MainActivity.kt: záznam otvorenia aplikácie cez onResume;
+- NotificationSettingsCard.kt: vysvetlenie trojdňového pravidla.
+
+Testy:
+- src/test/.../InactivityReminderTest.kt: pravidlá s pevnými časmi;
+- src/androidTest/.../InactivityReminderIntegrationTest.kt: perzistencia,
+  skutočné odoslanie, povolenia a životný cyklus aktivity.
+Testovací kód pri výučbe preskočíme, nie je súčasťou bežného APK.
+
+3. CELÝ TOK
+
+Používateľ otvorí aplikáciu alebo sa do nej vráti
+  -> MainActivity.onResume()
+  -> DailyReminderRepository.markAppUsed(aktuálne milisekundy)
+  -> DataStore si trvalo pamätá čas posledného návratu do popredia.
+
+Neskôr prebehne existujúca hodinová kontrola
+  -> načítanie profilu, dnešných hier, dátumu pripomienky a časov používania
+  -> reminderKind() vyberie DAILY, INACTIVITY alebo null
+  -> príslušná trieda notifikácií skúsi odoslanie
+  -> pri úspechu sa zapíše dátum, pri neaktivite aj presný čas odoslania.
+
+Otvorenie aplikácie sa nerovná dokončeniu testu. Prvé mení údaj o neaktivite,
+druhé sa eviduje ako výsledok v Room a ovplyvňuje dennú pripomienku.
+Používanie v tomto kroku meriame návratom aktivity do popredia, nie každým
+kliknutím alebo sledovaním iných aplikácií. Nepotrebujeme Usage Access.
+
+4. REMINDERACTIVITY - DVA ČASOVÉ ÚDAJE
+
+data class ReminderActivity(
+    val lastAppUseMillis: Long? = null,
+    val lastInactivityReminderMillis: Long? = null
+)
+
+Prvá vlastnosť predstavuje posledné otvorenie/návrat do aplikácie.
+Druhá predstavuje posledné úspešné odoslanie pripomienky neaktivity.
+Obe hodnoty sú epochové milisekundy. Long? povoľuje null, keď údaj ešte
+nie je uložený, napríklad bezprostredne po aktualizácii zo staršej verzie.
+Neznámy čas používania nepovažujeme automaticky za dlhú neaktivitu.
+Objekt je snímka načítaného stavu; val nebráni neskoršiemu vytvoreniu
+nového objektu s novšími údajmi.
+
+5. REMINDERKIND - KTORÝ DRUH PRIPOMIENKY
+
+enum class ReminderKind { DAILY, INACTIVITY }
+
+Enum je obmedzený zoznam pomenovaných hodnôt. Namiesto voľného textu
+používame DAILY pre dennú pripomienku a INACTIVITY pre návrat po pauze.
+reminderKind() vracia ReminderKind?, takže null znamená neposielať nič.
+
+6. ISAPPINACTIVE - UPLYNULI TRI DNI?
+
+INACTIVITY_INTERVAL = Duration.ofDays(3) vytvorí dĺžku 72 hodín.
+Duration je časový odstup. Instant je konkrétny okamih. LocalDate je dátum.
+
+val lastUse = activity.lastAppUseMillis ?: return false
+
+Ak posledný čas nepoznáme, nedokážeme preukázať tri dni bez otvorenia.
+Inak ho premeníme cez Instant.ofEpochMilli(lastUse) a vypočítame odstup:
+
+Duration.between(Instant.ofEpochMilli(lastUse), now) >= INACTIVITY_INTERVAL
+
+Porovnanie >= zahŕňa presnú hranicu: 72 hodín už stačí, 71 hodín 59 minút
+a 59 sekúnd nestačí. Budúci lastUse vytvorí záporný odstup a neaktivitu
+nespustí. Používame skutočný časový odstup, takže zmena letného času
+nemení požiadavku 72 hodín na 71 alebo 73 hodín.
+
+7. INACTIVITYREMINDERDUE - MÔŽEME UŽ PRIPOMENÚŤ?
+
+Funkcia overuje tri podmienky:
+- aplikácia je neaktívna aspoň 72 hodín;
+- miestna hodina je od 18 do 21 vrátane;
+- od poslednej pripomienky neaktivity uplynulo aspoň 72 hodín.
+
+Ak pripomienka ešte nikdy nebola odoslaná, posledný čas je null a odstup
+od predchádzajúceho odoslania nemusíme kontrolovať. Stále však musí
+platiť dlhá neaktivita aj večerný čas. Budúci čas posledného odoslania
+nedovolí predčasné upozornenie.
+
+8. REMINDERKIND() - SPOJENIE S DENNOU PRIPOMIENKOU
+
+Najprv zavoláme existujúcu dailyReminderDay(). Ak vráti null, končíme
+aj tu s null: mimo večera, po dnešnom teste alebo po dnešnej pripomienke
+neposielame ani upozornenie návratu. Dnešný test je silný dôkaz používania,
+aj keby sa uložený čas otvorenia z nejakého dôvodu neaktualizoval.
+
+Potom overíme isAppInactive(). Ak je true, rozhoduje výhradne pravidlo
+neaktivity. Pri splnení vrátime INACTIVITY, počas odstupu vrátime null.
+Neprepadneme vtedy do DAILY. Ak dlhá neaktivita neplatí, vrátime DAILY.
+
+Príklady pri večernej kontrole bez dnešného testu a pripomienky:
+- posledné otvorenie včera -> DAILY;
+- posledné otvorenie pred štyrmi dňami, bez pripomienky -> INACTIVITY;
+- otvorenie pred desiatimi dňami, pripomienka včera -> null;
+- otvorenie pred desiatimi dňami, pripomienka pred troma dňami -> INACTIVITY.
+
+9. DAILYREMINDERREPOSITORY - ROZŠÍRENIE DATASTORE
+
+Naďalej používame jediný preferencesDataStore s názvom reminders.
+Pribudli kľúče longPreferencesKey:
+- last_app_use_millis;
+- last_inactivity_reminder_millis.
+Starý last_daily_reminder_day zostáva kompatibilný. Teraz predstavuje
+deň odoslania ktoréhokoľvek z týchto dvoch druhov pripomienok.
+Room migráciu netreba, nemeníme tabuľky ani existujúce uložené výsledky.
+
+activity() načíta nastavenia cez data.first() a vytvorí ReminderActivity.
+markAppUsed(nowMillis) zapíše iba čas otvorenia. Nevymaže dátum pripomienky
+ani posledný čas upozornenia neaktivity.
+
+markInactivityReminderSent(nowMillis, day) v jedinom dataStore.edit zapíše
+presný čas odoslania aj dnešný dátum. Dvojica sa tak aktualizuje spolu.
+Ďalší dnešný beh nepošle dennú pripomienku a neskoršie dni rešpektujú odstup.
+
+Konštruktor repozitára teraz môže interne dostať DataStore<Preferences>.
+internal znamená prístup v rámci modulu. Verejný constructor(context)
+cez : this(...) odovzdá hlavnej inicializácii aplikačný reminderDataStore.
+Bežné volanie DailyReminderRepository(applicationContext) sa nemení.
+Toto usporiadanie umožňuje overiť čítanie a zápis na samostatnom testovacom
+súbore bez prepísania skutočných nastavení používateľa.
+
+10. DAILYREMINDERWORKER - JEDEN WORKER PRE OBA DRUHY
+
+Po načítaní hier zavoláme:
+reminderKind(now, zone, games, reminders.lastReminderDay(), reminders.activity())
+
+Výsledok uložíme do kind. ?: return Result.success() skončí pri null.
+when (kind) vyberie iba jedno odoslanie:
+- DAILY -> DailyReminderNotifications.send();
+- INACTIVITY -> InactivityReminderNotifications.send().
+
+Keď sent == true, druhý when zapíše príslušný údaj:
+- DAILY -> markSent(today);
+- INACTIVITY -> markInactivityReminderSent(now.toEpochMilli(), today).
+Pri false dátum ani čas odoslania nemeníme. Potom vrátime Result.success().
+Spracovanie CancellationException a obmedzené Result.retry zostáva rovnaké
+ako v kroku 16. Scheduler aj názov periodickej práce sa nemenia, takže
+aktualizácia využije existujúce naplánovanie bez druhej súbežnej kontroly.
+
+11. INACTIVITYREMINDERNOTIFICATIONS - ZNÁMY PRINCÍP
+
+Trieda funguje rovnako ako DailyReminderNotifications, má však vlastný
+kanál inactivity_reminders s názvom Návrat ku kvízu, značku
+inactivity-reminder a číslo notifikácie/requestCode 1003.
+Denná pripomienka má 1002, takže sa ich pokyny navzájom neprepíšu.
+
+Kontrolujeme runtime povolenie POST_NOTIFICATIONS, vypnutie celej aplikácie
+a importance vlastného kanála. Pri zákaze vraciame false.
+Kanál sa vytvorí už v MainActivity.onCreate, používateľ ho vie nastaviť
+ešte pred prvým upozornením.
+
+Intent smeruje na MainActivity a nemá ID historickej hry. PendingIntent
+používa UPDATE_CURRENT a IMMUTABLE. Kliknutie otvorí aplikáciu;
+už existujúcu aktivitu zbytočne nekopírujeme. Neotvárame detail výsledku.
+Nadpis je Ďalšie otázky čakajú, text pozýva používateľa na ďalší kvíz.
+Kategória je REMINDER. AutoCancel odstráni oznam po kliknutí a OnlyAlertOnce
+obmedzí opakovaný zvuk pri aktualizácii rovnakého aktívneho upozornenia.
+send() vráti true po úspešnom notify, pri SecurityException vráti false.
+true nepotvrdzuje, že používateľ oznam skutočne videl alebo prečítal.
+
+12. MAINACTIVITY.ONRESUME - KEDY ZAPÍŠEME POUŽITIE
+
+override fun onResume() zavolá Android, keď aktivita prejde do stavu,
+v ktorom je v popredí a používateľ s ňou môže pracovať.
+Najprv voláme super.onResume(), potom lifecycleScope.launch { ... }.
+Korutina zavolá markAppUsed(System.currentTimeMillis()).
+System.currentTimeMillis používa epochové milisekundy, rovnakú časovú
+sústavu ako Instant. Nie je to monotónny časovač merania otázky.
+
+lifecycleScope patrí životnému cyklu aktivity. Čítanie alebo zápis DataStore
+vie korutinu pozastaviť a nemusí počas čakania blokovať obrazovku.
+IOException zachytíme a zaznamenáme cez Log.w, aby chyba zápisu pomocného
+údaja nespôsobila pád aplikácie. Zrušenie korutiny týmto catch nezachytávame.
+Onboarding ani uloženie výsledku hry od tohto zápisu nezávisia.
+
+Návrat do aplikácie začne nový 72-hodinový interval. Dokončiť kvíz netreba
+na preukázanie otvorenia, ale je to potrebné na potlačenie dennej výzvy.
+V karte Upozornenia pribudol text vysvetľujúci trojdňové pravidlo.
+
+13. OVERENIE
+
+- Zostavenie aplikácie aj testovacieho APK prešlo.
+- Všetkých 91 lokálnych testov prešlo: 90 testov aplikačnej logiky a
+  pôvodný ukážkový test. Nových 12 testov pokrýva presnú hranicu 72 hodín,
+  neznámy a budúci čas, prioritu, dnešný test, denný limit, odstup,
+  opätovné otvorenie, večerné okno, časové pásmo a zmenu letného času.
+- Päť nových prístrojových scenárov prešlo: údaje prežijú zavretie
+  a znovuvytvorenie DataStore, odoslanie má vlastný obsah a identitu,
+  vypnutý kanál a zamietnuté povolenie odoslanie zablokujú a skutočné
+  otvorenie MainActivity zapíše aktuálny čas používania.
+- Ďalších osem regresných scenárov dennej pripomienky, notifikácie rekordu
+  a navigácie detailu prešlo v oddelených behoch povolení.
+- APK sa aktualizovalo cez install -r bez odinštalovania. Kontrolný súčet
+  profilu zostal rovnaký a pôvodné runtime povolenie sa obnovilo.
+- Test perzistencie použil vlastný súbor v cache a po sebe ho odstránil.
+  Test otvorenia aktivity prirodzene aktualizuje skutočný čas otvorenia,
+  profil ani výsledky nemení. Ostatné testy používajú vlastné kanály/tagy.
+
+14. OBMEDZENIA A ODOVZDANIE
+
+WorkManager nie je presný budík. Úsporné režimy môžu beh posunúť;
+pri každom behu znovu kontrolujeme miestny večerný interval.
+Odoslanie notifikácie a následný zápis DataStore nie sú spoločná transakcia.
+Pád medzi nimi môže spôsobiť opakovaný pokus; stabilná identita upozornenia
+aktualizuje existujúci oznam. Nejde o garanciu presne jedného doručenia.
+
+Odhad dokončenia: pred krokom 89 %, po kroku približne 92 % (+3 p. b.).
+Percentá vyjadrujú rozsah, nie garantované body. Zostáva zdieľanie výsledku,
+finálna dokumentácia, snímky obrazoviek, kontrola zadania a odovzdanie APK.
+Commit 16 (8ab8d79, 8. 12. 2026 10:24) bol na pokyn používateľa pushnutý.
+Krok 17 sme prešli po malých blokoch s kontrolnými otázkami. Používateľ
+schválil commit s dátumom 8. 12. 2026 približne na obed; zvolený čas
+autora aj committera je 12:18 +0100. Push tohto kroku zatiaľ nebol schválený.

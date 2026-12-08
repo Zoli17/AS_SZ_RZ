@@ -1,0 +1,241 @@
+AS_SZ - Krok 09: maratón do prvej chyby a dočítavanie otázok
+Spoločne vysvetlené a používateľom schválené na commit
+Stav dokumentu: 6. 12. 2026
+Základ: af80d51 - Add question countdown and quiz duration tracking
+Navrhovaný názov: Complete marathon mode with background question batches
+
+1. ČO SA MENÍ PRE HRÁČA
+
+Klasický kvíz zostáva hrou s desiatimi otázkami. Nesprávna odpoveď ani
+vypršaný limit ho okamžite neukončia; hráč pokračuje až do poslednej otázky.
+
+Maratón sa teraz okamžite ukončí po prvej nesprávnej odpovedi alebo po
+vypršaní pätnásťsekundového limitu. Výsledok sa zobrazí bez ďalšieho kliknutia.
+Správne odpovede umožňujú pokračovať aj po päťdesiatej otázke.
+
+Repository už podľa konfigurácie žiadalo 50 otázok pre maratón. Teraz túto
+požiadavku opakujeme počas hry a nové dávky pripájame k existujúcemu zoznamu.
+Dočítavanie spustíme pri desiatich zostávajúcich otázkach vrátane aktuálnej.
+
+Ak sa dávka stihne načítať, hráč pokračuje bez čakania. Ak sa nestihne,
+na hranici dávky sa zobrazí načítavanie. Pri chybe je možné zopakovať
+dočítanie bez vymazania dovtedajších odpovedí, skóre a časov.
+
+2. SÚBORY A ROZSAH
+
+- QuizViewModel.kt: dve nové vlastnosti stavu, úloha dočítavania, odstup
+  požiadaviek, podmienka okamžitého skončenia a pokračovanie medzi dávkami.
+- QuizQuestionScreen.kt: číslo otázky maratónu, stav dočítavania, opakovanie
+  po chybe a dôvod skončenia vo výsledku.
+- MainActivity.kt: prepojenie nového callbacku na opakovanie dočítavania.
+
+QuizRepository ani API rozhranie sa funkčne nemenia. Existujúce komentárové
+úpravy v ďalších súboroch nie sú potrebné na tento krok a automaticky sa
+nepridávajú do commitu. Testy vysvetľovať nemusíme, slúžia na overovanie.
+
+Tento krok ešte nepridáva Room, trvalú históriu, rekordy ani notifikácie.
+Otázky a priebeh rozohratej hry zostávajú v pamäti ViewModelu.
+
+3. NOVÝ STAV OBRAZOVKY
+
+    val isLoadingMoreQuestions: Boolean = false
+    val moreQuestionsError: String? = null
+
+isLoadingQuestions patrí prvému načítaniu celej hry. isLoadingMoreQuestions
+patrí ďalšej dávke v už rozbehnutom maratóne. Musia byť oddelené, pretože
+počas dočítavania môže hráč ďalej odpovedať na už pripravené otázky.
+
+Podobne questionsError znamená chybu prvého načítania, ale moreQuestionsError
+chybu ďalšej dávky. Tá nesmie nahradiť existujúcu otázku ani vynulovať hru.
+null znamená, že aktuálne nemáme uloženú chybovú správu dočítavania.
+
+4. NOVÁ ÚLOHA A KONŠTANTY
+
+    private var moreQuestionsJob: Job? = null
+    private var lastQuestionsRequestAtMillis: Long? = null
+
+moreQuestionsJob je odkaz na korutinu ďalšej dávky. Vďaka nemu ju vieme
+zrušiť pri konci hry alebo návrate do nastavení. questionsJob naďalej
+predstavuje prvé načítanie a questionTimerJob odpočet aktuálnej otázky.
+
+lastQuestionsRequestAtMillis uchováva čas odoslania poslednej požiadavky
+na otázky v tomto ViewModeli. Nastavíme ho aj pri prvom načítaní.
+
+    private const val PREFETCH_THRESHOLD = 10
+    private const val REQUEST_INTERVAL_MILLIS = 5_000L
+
+Prefetch znamená načítanie vopred: ďalšie otázky pripravíme ešte predtým,
+než ich hráč potrebuje. Druhá konštanta predstavuje päťsekundový odstup
+medzi požiadavkami pri dočítavaní.
+
+Oficiálne API povoľuje najviac 50 otázok v jednom volaní a jednu požiadavku
+za päť sekúnd z jednej IP. Kontrola vo ViewModeli koordinuje naše dočítavanie;
+nevidí požiadavky iných zariadení používajúcich rovnakú IP adresu.
+Zdroj: https://opentdb.com/api_config.php (overené 6. 12. 2026).
+
+5. KEDY ZAČNEME DOČÍTAVAŤ
+
+Do onQuestionDisplayed sme pridali:
+
+    if (state.config.gameMode == "marathon" &&
+        state.moreQuestionsError == null &&
+        state.questions.size - state.currentQuestionIndex <= PREFETCH_THRESHOLD
+    ) {
+        loadMoreQuestions()
+    }
+
+Pri zozname 50 otázok a indexe 40 zostáva 10 otázok: indexy 40 až 49.
+Načíta sa ďalšia dávka a limit aktuálnej otázky naďalej beží.
+Ak je už uložená chyba, nezačíname automaticky novú požiadavku pri každej
+ďalšej otázke. Používateľ má jasné tlačidlo na opakovanie.
+
+6. loadMoreQuestions A OCHRANY
+
+Funkcia získa aktuálny stav a konfiguráciu. Cez return odmietne dočítavanie,
+ak nejde o maratón, hra skončila, prebieha prvé načítanie, už sa dočítava
+alebo zoznam prvých otázok chýba.
+
+    _uiState.update {
+        it.copy(isLoadingMoreQuestions = true, moreQuestionsError = null)
+    }
+
+Príznak nastavíme ešte pred spustením korutiny. Ďalšie rýchle zavolanie
+už uvidí true a nevytvorí druhú súbežnú požiadavku.
+
+Vo viewModelScope.launch prípadne počkáme:
+
+    val waitMillis =
+        (REQUEST_INTERVAL_MILLIS - (nowMillis() - previousRequest))
+            .coerceAtLeast(0)
+    delay(waitMillis)
+
+Ak od poslednej požiadavky prešli dve sekundy, počkáme ešte tri.
+Ak prešlo viac ako päť sekúnd, výsledok je nula a netreba čakať.
+delay neblokuje obrazovku ani odpočet otázky. Viac korutín môže striedavo
+pokračovať na rovnakom hlavnom vlákne, keď ostatné čakajú.
+
+7. PRIPOJENIE NOVEJ DÁVKY
+
+    val questions = repository.getQuestions(config)
+    currentCoroutineContext().ensureActive()
+
+Konfigurácia má stále gameMode marathon, takže Repository opäť požiada
+API o 50 otázok s rovnakou kategóriou, náročnosťou a typom.
+ensureActive odmietne oneskorený výsledok už zrušenej úlohy.
+Prázdnu dávku vyhodnotíme ako chybu, nie ako úspešné nekonečné čakanie.
+
+    it.copy(
+        questions = it.questions + questions,
+        isLoadingMoreQuestions = false
+    )
+
+Zoznam + zoznam vytvorí nový zoznam so všetkými prvkami oboch zoznamov.
+Pôvodných 50 otázok nezahodíme: po pridaní ďalších 50 ich máme 100.
+Index, výber odpovede, skóre aj namerané časy necháme zachované.
+
+Session token API tento krok nepoužíva; náhodne načítané dávky môžu
+obsahovať opakovanú otázku. Maratón nemá pevný limit počtu dávok.
+
+8. CHYBA A OPAKOVANIE
+
+Zachytávame IOException, HttpException, JsonParseException a QuizApiException,
+rovnako ako pri prvom načítaní, ale výslednú správu uložíme samostatne:
+
+    it.copy(isLoadingMoreQuestions = false, moreQuestionsError = message)
+
+Pomocná funkcia showMoreQuestionsError pred zmenou tiež volá ensureActive.
+Oneskorená chyba z už zrušenej hry preto neprepíše obrazovku novej hry.
+
+retryMoreQuestions zavolá loadMoreQuestions. To vymaže starú chybu a znovu
+skúsi ďalšiu dávku. Nevolá startQuiz, preto zachová odohratú časť maratónu.
+
+QuizQuestionScreen má callback onRetryMoreQuestions: () -> Unit.
+MainActivity ho prepojí cez viewModel::retryMoreQuestions.
+
+9. KONIEC PRI PRVEJ CHYBE
+
+V completeQuestion po pôvodnom vyhodnotení pribudlo:
+
+    val finishMarathon = state.config.gameMode == "marathon" && !isCorrect
+
+Nesprávny výber aj vypršaný čas majú isCorrect false. Preto obe situácie
+ukončia maratón. Pri klasickom režime je finishMarathon false.
+
+Ak končíme maratón, zrušíme moreQuestionsJob a odstránime odkaz naň.
+V novom stave nastavíme isQuizFinished na finishMarathon, vypneme príznak
+dočítavania a odstránime prípadnú chybu dočítavania.
+
+Počítadlá a čas aktuálnej otázky sa zaznamenajú ešte v rovnakom vyhodnotení.
+Výsledková vetva obrazovky má pred otázkou prednosť, takže sa zobrazí hneď.
+Konečný čas maratónu je čas prvej chyby alebo vypršania limitu.
+
+10. POKRAČOVANIE ZA HRANICU DÁVKY
+
+nextQuestion má osobitnú vetvu pre maratón. Po správnej odpovedi zvýši index
+o jeden a resetuje výber aj limit. Posledná otázka aktuálnej dávky pritom
+nie je poslednou otázkou celej hry, preto nenastaví isQuizFinished.
+
+Ak ďalšia otázka ešte nie je v zozname, currentQuestionIndex môže byť rovný
+questions.size. Je to úmyselný stav čakania. Napríklad pri 50 otázkach
+čakáme na index 50, teda na päťdesiatu prvú otázku.
+
+getOrNull v obrazovke vtedy vráti null. Zobrazíme načítavanie alebo chybu
+s opakovaním a zachované skóre. Časovač otázky sa nespustí, lebo otázka
+ešte neexistuje. Keď príde dávka, otázka na tomto indexe už existuje a
+pôvodný LaunchedEffect oznámi jej zobrazenie, čím začne nových 15 sekúnd.
+
+Ak sa ešte nenačítava a nemáme chybu, nextQuestion spustí dočítavanie.
+Ak už úloha beží, ochrana isLoadingMoreQuestions zabráni duplicite.
+
+11. ZMENY OBRAZOVKY
+
+Maratón zobrazuje napríklad „Otázka 51 · Maratón“, pretože celkový počet
+otázok vopred nepoznáme. Klasický režim naďalej zobrazuje „Otázka 1 z 10“.
+
+Počas dočítavania môže byť pod otázkou krátka informácia. Pri chybe
+zobrazíme správu a tlačidlo „Načítať ďalšie otázky znova“. Otázka naďalej
+zostáva dostupná a časový limit sa kvôli chybe ďalšej dávky nezastaví.
+
+Na hranici dávky zobrazíme väčší stav čakania. Tlačidlo „Dokončiť kvíz“
+sa v maratóne nepoužije; úspešná odpoveď vždy umožňuje ďalšiu otázku.
+Výsledok maratónu doplní informáciu, či hru ukončila chyba alebo čas.
+
+12. NÁVRAT, NOVÁ HRA A ŽIVOTNOSŤ
+
+Pri návrate aj novej hre zrušíme starú úlohu dočítavania, odstránime odkaz
+a resetujeme isLoadingMoreQuestions aj moreQuestionsError.
+Pôvodné rušenie časovača a prvého načítania pri návrate zostáva zachované.
+viewModelScope automaticky zruší svoje korutiny pri zániku ViewModelu.
+
+13. OVERENIE
+
+Overené 6. 12. 2026:
+- assembleDebug: úspešné zostavenie debug APK.
+- testDebugUnitTest: všetkých 30 testov QuizViewModel prešlo bez chyby,
+  vrátane 8 nových scenárov maratónu, dočítavania a rušenia starých úloh.
+- compileDebugAndroidTestKotlin: testy obrazovky sa úspešne skompilovali,
+  vrátane 3 nových scenárov výsledku maratónu, čakania a opakovania.
+- git diff --check: bez chýb whitespace.
+Jednotkové testy používajú pripravené dávky a ovládateľné hodiny. Netestujú
+dostupnosť živého servera. Testy obrazovky sa iba kompilujú, nie spúšťajú
+na používateľovom emulátore.
+
+Manuálny scenár:
+1. Spusť maratón a odpovedz nesprávne: výsledok sa zobrazí okamžite.
+2. Spusť znova a neodpovedaj: pri vypršaní času sa zobrazí výsledok.
+3. Odpovedaj správne: po päťdesiatej otázke má hra pokračovať, nie skončiť.
+4. Pri dočítavaní odpoj internet: existujúce otázky zostanú použiteľné.
+5. Na hranici dávky over chybu, obnov internet a zopakuj načítanie.
+6. Vráť sa do lobby počas dočítavania: starý výsledok nesmie zmeniť novú hru.
+7. Spusť klasický režim: po chybe sa stále dá pokračovať do desiatej otázky.
+
+14. POSTUP V ZADANÍ A SCHVÁLENIE
+
+Pred týmto krokom približne 45 %, po pripravení približne 55 %.
+Prírastok predstavuje asi 10 percentuálnych bodov za pravidlá maratónu
+a dočítavanie dávok. Ide o orientačný odhad funkčného rozsahu, nie body
+garantované vyučujúcim. Room, história a gamifikácia stále chýbajú.
+
+Nový aplikačný kód sme prešli po malých blokoch s kontrolnými otázkami.
+Používateľ schválil commit 6. 12. 2026 po vysvetlení a zvolil dátum autora
+aj committera 3. 12. 2026 o 21:27 +0100. Push zatiaľ nebol schválený.
