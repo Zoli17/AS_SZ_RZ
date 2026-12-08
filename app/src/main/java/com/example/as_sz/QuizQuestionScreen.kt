@@ -88,6 +88,9 @@ fun QuizQuestionScreen(
                         Text("Správne: ${state.correctAnswers}")
                         Text("Nesprávne: ${state.incorrectAnswers}")
                         Text("Trvanie hry: ${state.elapsedGameMillis / 1_000} s")
+                        state.shareSummary()?.let { summary ->
+                            QuizShareButton(summary)
+                        }
                         when {
                             state.isSavingResult -> Text("Ukladám výsledok…")
                             state.savedResultId != null -> {

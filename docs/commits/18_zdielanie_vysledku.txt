@@ -1,0 +1,204 @@
+KROK 18 - NATÍVNE ZDIEĽANIE VÝSLEDKU
+==================================
+
+1. ČO PRIBUDLO
+
+Na obrazovke dokončeného kvízu je tlačidlo Zdieľať výsledok. Pripraví
+text so skóre, kategóriou, režimom a trvaním hry a otvorí Android Sharesheet.
+Používateľ si vyberie cieľovú aplikáciu. Samotné otvorenie menu ešte
+neznamená odoslanie správy. Menu možno zrušiť a výsledok zostane zobrazený.
+
+Ukážka textu:
+AS Quiz – môj výsledok
+Režim: Klasický kvíz
+Kategória: General Knowledge
+Skóre: 8/10
+Nesprávne odpovede: 2
+Čas: 1:05
+
+Zdieľanie je dostupné po dokončení hry aj počas ukladania alebo po chybe
+uloženia do histórie. Všetky potrebné výsledkové údaje už máme v UiState.
+Kliknutie nespúšťa ďalšie ukladanie, neprepisuje výsledok ani nezačína novú hru.
+
+2. SÚBORY A VRSTVY
+
+app/src/main/java/com/example/as_sz/
+- QuizShareSummary.kt: dátový model, vytvorenie súhrnu a formátovanie textu;
+- QuizSharing.kt: ACTION_SEND, chooser a Compose tlačidlo s chybovým stavom;
+- QuizQuestionScreen.kt: vloženie tlačidla iba do vetvy dokončeného kvízu.
+
+app/build.gradle.kts pridáva espresso-intents iba do androidTestImplementation.
+Slúži na zachytenie Intentu v teste a nepribaľuje sa do bežného APK.
+Nové testy: QuizShareSummaryTest.kt a QuizSharingTest.kt.
+Testovací kód pri výučbe preskočíme.
+
+Výsledkové údaje ďalej spravuje ViewModel. Formátovanie je obyčajná funkcia
+bez Android API. Otvorenie systémového menu vykonáva UI pri kliknutí.
+Pre tento krok nepotrebujeme meniť Room, DataStore, sieť ani WorkManager.
+
+3. CELÝ TOK
+
+QuizViewModel dokončí hru a poskytne QuizUiState
+  -> QuizQuestionScreen zobrazí vetvu isQuizFinished
+  -> state.shareSummary() vytvorí QuizShareSummary
+  -> QuizShareButton čaká na kliknutie
+  -> createQuizShareChooser(summary)
+  -> createQuizShareIntent(summary) pripraví text cez formatQuizShareText()
+  -> Intent.createChooser() zabalí požiadavku do výberu aplikácie
+  -> context.startActivity() otvorí systémové menu zdieľania.
+
+Ak používateľ zdieľanie zruší, údaje ViewModelu sa nemenia.
+Ak otvorenie zlyhá výnimkou ActivityNotFoundException, zobrazíme chybu
+a umožníme ďalší pokus tým istým tlačidlom.
+
+4. QUIZSHARESUMMARY - OBJEKT S VÝSLEDKOM
+
+data class QuizShareSummary obsahuje:
+- correctAnswers: počet správnych odpovedí;
+- totalQuestions: počet vyhodnotených otázok;
+- categoryName: názov vybranej kategórie alebo Všetky kategórie;
+- gameMode: classic alebo marathon;
+- durationMillis: trvanie hry v milisekundách.
+
+Je to snímka výsledku potrebná pre text. val znamená, že jednotlivé
+vlastnosti objektu neprepisujeme. Pri inom výsledku vytvoríme nový objekt.
+Model neobsahuje odkaz na obrazovku ani sám nič neodosiela.
+
+5. ROZŠIRUJÚCA FUNKCIA QUIZUISTATE.SHARESUMMARY()
+
+fun QuizUiState.shareSummary(): QuizShareSummary? je rozširujúca funkcia.
+Môžeme ju zavolať ako state.shareSummary(), hoci ju definujeme v inom
+súbore než triedu QuizUiState. Pracuje s údajmi objektu state.
+Nevytvára nový ViewModel a nemení stav existujúcej hry.
+
+val config = config ?: return null načíta konfiguráciu z UiState.
+Ak chýba, súhrn nevytvoríme. Ak !isQuizFinished, vrátime tiež null.
+Tým zabránime tomu, aby sa rozbehnutá hra zdieľala ako hotový výsledok.
+
+Ak config.categoryId == null, použijeme Všetky kategórie. To je dôležité
+pri zmiešanom kvíze: kategória prvej otázky neopisuje celý výber.
+Pri vybranom ID hľadáme názov cez categories.find { it.id == config.categoryId }.
+Ak názov v zozname nie je, použijeme kategóriu prvej zaznamenanej odpovede,
+potom prvej načítanej otázky a napokon text Kategória s číselným ID.
+Operátory ?. a ?: umožňujú pokračovať pri chýbajúcej hodnote bez pádu.
+Texty otázok a kategórií z API už dekóduje existujúci repozitár.
+
+totalQuestions = correctAnswers + incorrectAnswers
+
+Toto je počet vyhodnotených otázok, nie veľkosť state.questions.
+Maratón môže mať pripravených 50 alebo viac otázok, ale skončiť pri štvrtej.
+Pri troch správnych a jednej nesprávnej preto zdieľame 3/4, nie 3/50.
+Vypršaný čas sa už v hernej logike počíta medzi nesprávne odpovede.
+
+6. FORMATQUIZSHARETEXT()
+
+Funkcia dostane súhrn a vráti String. Nemá vedľajšie účinky.
+Podľa gameMode zvolí slovenský názov Maratón alebo Klasický kvíz.
+Trojité úvodzovky umožňujú písať text na viacerých riadkoch.
+$mode a ${summary.correctAnswers} vložia hodnoty do textu.
+trimIndent() odstráni spoločné odsadenie zo zdrojového kódu, aby text
+v cieľovej aplikácii nemal zbytočné medzery na začiatku riadkov.
+
+Počet nesprávnych odpovedí je totalQuestions - correctAnswers.
+Trvanie formátujeme existujúcou formatHistoryDuration(durationMillis).
+Vracia minúty:sekundy, napríklad 65 999 ms -> 1:05. Nejde o denný čas.
+Pri dlhšej hre môže byť výsledok 61:01, teda 61 minút a jedna sekunda.
+
+7. CREATEQUIZSHAREINTENT()
+
+Intent(Intent.ACTION_SEND).apply { ... } vytvorí pokyn na zdieľanie.
+Na rozdiel od Intentu do MainActivity neurčujeme konkrétnu triedu príjemcu.
+O vhodné aplikácie sa postará Android podľa akcie a typu obsahu.
+
+type = "text/plain" určuje MIME typ obyčajného textu.
+putExtra(Intent.EXTRA_SUBJECT, "Môj výsledok v AS Quiz") pridá predmet;
+podporujú ho napríklad e-mailové aplikácie, iné ciele ho môžu ignorovať.
+putExtra(Intent.EXTRA_TEXT, formatQuizShareText(summary)) pridá hlavný text.
+Konštanty EXTRA_SUBJECT a EXTRA_TEXT sú štandardné kľúče Androidu,
+pod ktorými prijímajúce aplikácie hľadajú údaje.
+apply nastaví práve vytvorený Intent a vráti ten istý objekt.
+Vytvorenie tohto objektu ešte neotvára menu ani nič neodosiela.
+
+8. CREATEQUIZSHARECHOOSER()
+
+Intent.createChooser(createQuizShareIntent(summary), "Zdieľať výsledok")
+vytvorí ďalší Intent, ktorý otvorí systémový výber aplikácie.
+Vnútri nesie našu požiadavku ACTION_SEND. Nadpis je Zdieľať výsledok;
+presnú podobu menu a ponúkané ciele riadi verzia Androidu a nainštalované
+aplikácie. Nepíšeme vlastný zoznam cieľových aplikácií.
+
+9. QUIZSHAREBUTTON - COMPOSE A KLIKNUTIE
+
+@Composable fun QuizShareButton(summary: QuizShareSummary) prijíma hotové
+údaje výsledku. LocalContext.current poskytne kontext pre otvorenie menu.
+
+var shareFailed by remember(summary) { mutableStateOf(false) }
+
+Compose sleduje miestny chybový stav. remember ho uchová medzi
+prekresleniami; pri zmene súhrnu začne znovu s false.
+Prekreslenie samo zdieľanie nespustí, startActivity je iba v onClick.
+
+Po kliknutí najprv nastavíme shareFailed = false, aby sa odstránila stará
+chyba. Potom context.startActivity(createQuizShareChooser(summary))
+požiada Android o otvorenie menu. Ak chýba vhodná aktivita na otvorenie,
+zachytíme ActivityNotFoundException a nastavíme shareFailed = true.
+Pod tlačidlom sa zobrazí Zdieľanie sa nepodarilo otvoriť. Skús to znova.
+Farbu vezmeme z MaterialTheme.colorScheme.error.
+Chyba zdieľania je miestny UI stav, neprepisuje resultSaveError ani skóre.
+
+10. ZAPOJENIE DO QUIZQUESTIONSCREEN
+
+Vo vetve state.isQuizFinished, pri štatistike výsledku, máme:
+
+state.shareSummary()?.let { summary ->
+    QuizShareButton(summary)
+}
+
+Najprv vytvoríme súhrn. ?.let vykoná blok iba pri nenulovom výsledku
+a pomenuje ho summary. Pri null tlačidlo nevznikne.
+Súhrn nevyžaduje savedResultId. Zdieľanie je teda nezávislé od úspechu
+databázového zápisu; prípadná chyba uloženia aj tlačidlo na jej opakovanie
+zostanú zobrazené. Počas otázok tlačidlo nie je dostupné.
+
+11. OVERENIE
+
+Zostavenie aplikácie aj testovacieho APK prešlo.
+Osem nových lokálnych testov overuje text klasického výsledku, skutočný
+počet otázok maratónu, zmiešané kategórie, vybrané ID, náhradné názvy,
+zákaz zdieľania rozbehnutej hry, prvú chybu maratónu a dlhé trvanie.
+Všetkých 99 lokálnych testov prešlo (98 testov aplikačnej logiky a jeden
+pôvodný ukážkový test). Štyri nové prístrojové scenáre prešli:
+- kliknutie otvorí požiadavku ACTION_CHOOSER s textovým ACTION_SEND;
+- aktívna otázka neponúka zdieľanie;
+- maratón zdieľa správny počet vyhodnotených otázok a zmiešané kategórie;
+- chýbajúci chooser zobrazí chybu bez straty výsledku.
+Prešlo aj všetkých 12 pôvodných testov hernej obrazovky. Aktualizácia
+APK prebehla cez install -r bez odinštalovania a kontrolný súčet profilu
+zostal rovnaký. git diff --check nehlási chyby whitespace.
+
+Testy zdieľania zachytávajú ACTION_CHOOSER a vracajú zrušenie výberu.
+Kontrolujú vnorený ACTION_SEND, MIME typ, predmet a text bez odoslania
+správy do externej aplikácie. Chýbajúci chooser simulujeme kontextom,
+ktorý vyvolá ActivityNotFoundException. Profil ani výsledky tým nemeníme.
+
+12. MANUÁLNY POSTUP
+
+1. Dokonči klasický kvíz alebo maratón.
+2. Na výsledku stlač Zdieľať výsledok.
+3. Skontroluj text a vyber cieľovú aplikáciu alebo menu zruš.
+4. Pri zrušení sa vráť k rovnakému výsledku bez opätovného hrania.
+5. V maratóne porovnaj menovateľ skóre s odohranými otázkami,
+   nie s počtom otázok pripravených v dávke.
+
+13. POSTUP A ZDROJ
+
+Pred krokom približne 92 %, po dokončení približne 95 % (+3 p. b.).
+Percentá vyjadrujú rozsah zadania, nie garantované body. Zostáva finálna
+dokumentácia, diagram Room, snímky obrazoviek, kontrola požiadaviek a APK.
+Commit 17 (b29f71b, 8. 12. 2026 12:18) bol na pokyn používateľa pushnutý.
+Krok 18 sme prešli po malých blokoch s kontrolnými otázkami. Používateľ
+schválil commit s dátumom 8. 12. 2026 približne o 15:00; zvolený čas
+autora aj committera je 15:07 +0100. Push tohto kroku zatiaľ nebol schválený.
+
+Oficiálna dokumentácia Androidu:
+https://developer.android.com/develop/ui/compose/sharing/send

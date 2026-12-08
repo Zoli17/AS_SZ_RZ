@@ -66,6 +66,7 @@ dependencies {
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
+    androidTestImplementation("androidx.test.espresso:espresso-intents:${libs.versions.espressoCore.get()}")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation("androidx.work:work-testing:2.12.0")
     debugImplementation(libs.androidx.compose.ui.test.manifest)
